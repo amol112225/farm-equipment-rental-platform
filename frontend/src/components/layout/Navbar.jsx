@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
-import logo from '../../assets/images/agro-rent-logo.png';
+import logo from '../../assets/images/agro-rent-logo.webp';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import AuthModal from '../../features/auth/components/AuthModal';
+import {
+  cancelScheduledPrefetch,
+  prefetchHomeEquipment,
+  prefetchOwnerDashboard,
+  prefetchRenterDashboard,
+  schedulePrefetch,
+} from '../../services/prefetchService';
 
 /**
  * Navbar component for the Farm Equipment Rental Platform.
@@ -14,8 +21,23 @@ const Navbar = ({ onOpenMyBookings, onOpenOwnerDashboard, onNavigateToHome, curr
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('login');
 
-  const { currentFarmer, isAuthenticated, logout } = useAuth();
+  const { currentFarmer, token, isAuthenticated, isLoading: isAuthLoading, logout } = useAuth();
   const { language, changeLanguage, t, supportedLanguages } = useLanguage();
+
+  const handlePrefetchRenter = () => {
+    if (isAuthLoading || !isAuthenticated || !token) return;
+    prefetchRenterDashboard({ isAuthenticated, isAuthLoading, token });
+  };
+
+  const handlePrefetchOwner = () => {
+    if (isAuthLoading || !isAuthenticated || !token) return;
+    prefetchOwnerDashboard({
+      isAuthenticated,
+      isAuthLoading,
+      token,
+      farmerId: currentFarmer?.id ?? null,
+    });
+  };
 
   const openAuth = (mode = 'login') => {
     setAuthModalMode(mode);
@@ -65,11 +87,22 @@ const Navbar = ({ onOpenMyBookings, onOpenOwnerDashboard, onNavigateToHome, curr
               <a
                 href="#home"
                 onClick={handleLogoClick}
+                onMouseEnter={() => {
+                  if (currentPage !== 'home') {
+                    schedulePrefetch('nav-home', prefetchHomeEquipment);
+                  }
+                }}
+                onMouseLeave={() => cancelScheduledPrefetch('nav-home')}
+                onFocus={() => {
+                  if (currentPage !== 'home') prefetchHomeEquipment();
+                }}
                 className="flex items-center gap-3 sm:gap-3.5 group focus:outline-none"
               >
                 <img
                   src={logo}
                   alt="AgriRent Logo"
+                  width="48"
+                  height="48"
                   className="h-10 w-10 sm:h-11 sm:w-11 md:h-12 md:w-12 object-contain shrink-0 aspect-square"
                 />
                 <div className="flex flex-col justify-center text-left">
@@ -88,6 +121,15 @@ const Navbar = ({ onOpenMyBookings, onOpenOwnerDashboard, onNavigateToHome, curr
               <button
                 type="button"
                 onClick={handleOpenBookings}
+                onMouseEnter={() => {
+                  if (currentPage !== 'my-bookings') {
+                    schedulePrefetch('nav-renter', handlePrefetchRenter);
+                  }
+                }}
+                onMouseLeave={() => cancelScheduledPrefetch('nav-renter')}
+                onFocus={() => {
+                  if (currentPage !== 'my-bookings') handlePrefetchRenter();
+                }}
                 className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition-all duration-200 ${currentPage === 'my-bookings'
                   ? 'text-emerald-700 bg-emerald-50 font-bold border border-emerald-200'
                   : 'text-slate-700 hover:text-emerald-700 hover:bg-emerald-50/60'
@@ -99,6 +141,15 @@ const Navbar = ({ onOpenMyBookings, onOpenOwnerDashboard, onNavigateToHome, curr
               <button
                 type="button"
                 onClick={handleOpenOwnerDashboard}
+                onMouseEnter={() => {
+                  if (currentPage !== 'owner-dashboard') {
+                    schedulePrefetch('nav-owner', handlePrefetchOwner);
+                  }
+                }}
+                onMouseLeave={() => cancelScheduledPrefetch('nav-owner')}
+                onFocus={() => {
+                  if (currentPage !== 'owner-dashboard') handlePrefetchOwner();
+                }}
                 className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition-all duration-200 ${currentPage === 'owner-dashboard'
                   ? 'text-emerald-700 bg-emerald-50 font-bold border border-emerald-200'
                   : 'text-slate-700 hover:text-emerald-700 hover:bg-emerald-50/60'

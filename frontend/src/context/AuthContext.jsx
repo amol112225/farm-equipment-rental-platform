@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { loginFarmer, registerFarmer, getCurrentFarmer } from '../services/authService';
+import {
+  loginFarmer,
+  registerFarmer,
+  getCurrentFarmer,
+  seedCurrentFarmerCache,
+} from '../services/authService';
+import { clearUserScopedCache, setCacheUserScope } from '../services/apiCache';
 
 const TOKEN_KEY = 'agrorent_token';
 
@@ -22,16 +28,21 @@ export const AuthProvider = ({ children }) => {
       try {
         const response = await getCurrentFarmer(storedToken);
         if (response && response.data) {
+          setCacheUserScope(`farmer:${response.data.id}`);
           setToken(storedToken);
           setCurrentFarmer(response.data);
         } else {
           localStorage.removeItem(TOKEN_KEY);
+          clearUserScopedCache();
+          setCacheUserScope(null);
           setToken(null);
           setCurrentFarmer(null);
         }
       } catch (error) {
         // Token invalid, expired, or network failure -> clear local state
         localStorage.removeItem(TOKEN_KEY);
+        clearUserScopedCache();
+        setCacheUserScope(null);
         setToken(null);
         setCurrentFarmer(null);
       } finally {
@@ -52,6 +63,9 @@ export const AuthProvider = ({ children }) => {
       const farmerProfile = response.data.farmer;
 
       localStorage.setItem(TOKEN_KEY, newJwt);
+      // Clear any previous user's cached data and isolate cache to the newly authenticated farmer
+      setCacheUserScope(farmerProfile?.id ? `farmer:${farmerProfile.id}` : null);
+      seedCurrentFarmerCache(newJwt, farmerProfile);
       setToken(newJwt);
       setCurrentFarmer(farmerProfile);
 
@@ -72,6 +86,8 @@ export const AuthProvider = ({ children }) => {
    */
   const logout = () => {
     localStorage.removeItem(TOKEN_KEY);
+    clearUserScopedCache();
+    setCacheUserScope(null);
     setToken(null);
     setCurrentFarmer(null);
   };

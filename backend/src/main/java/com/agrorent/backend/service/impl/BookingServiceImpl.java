@@ -1,6 +1,7 @@
 package com.agrorent.backend.service.impl;
 
 import com.agrorent.backend.dto.BookingCreateRequest;
+import com.agrorent.backend.dto.BookingLockMetadata;
 import com.agrorent.backend.dto.BookingResponse;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
@@ -162,16 +163,16 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public BookingResponse cancelBooking(Long id, String renterEmail) {
-        Booking initialBooking = bookingRepository.findById(id)
+        BookingLockMetadata metadata = bookingRepository.findLockMetadataById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + id));
 
         String normalizedEmail = renterEmail != null ? renterEmail.trim().toLowerCase() : "";
-        if (!initialBooking.getRenter().getEmail().equalsIgnoreCase(normalizedEmail)) {
+        if (metadata.renterEmail() == null || !metadata.renterEmail().equalsIgnoreCase(normalizedEmail)) {
             throw new UnauthorizedActionException("You are not authorized to cancel this booking because you are not the renter.");
         }
 
         // 1. Acquire pessimistic write lock on equipment row FIRST to serialize cancellation vs concurrent approval/creation
-        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(initialBooking.getEquipment().getId())
+        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(metadata.equipmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Associated equipment listing not found."));
 
         // 2. Perform pessimistic locking read on booking row SECOND (bypasses MVCC snapshot, loads fresh committed state)
@@ -260,16 +261,16 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public BookingResponse approveBooking(Long id, String ownerEmail) {
-        Booking initialBooking = bookingRepository.findById(id)
+        BookingLockMetadata metadata = bookingRepository.findLockMetadataById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + id));
 
         String normalizedEmail = ownerEmail != null ? ownerEmail.trim().toLowerCase() : "";
-        if (!initialBooking.getOwner().getEmail().equalsIgnoreCase(normalizedEmail)) {
+        if (metadata.ownerEmail() == null || !metadata.ownerEmail().equalsIgnoreCase(normalizedEmail)) {
             throw new UnauthorizedActionException("You are not authorized to approve this booking as you are not the equipment owner.");
         }
 
         // 1. Acquire pessimistic write lock on equipment row FIRST
-        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(initialBooking.getEquipment().getId())
+        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(metadata.equipmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Associated equipment listing not found."));
 
         // 2. Perform pessimistic locking read on booking row SECOND (bypasses MVCC snapshot, loads fresh committed state)
@@ -302,15 +303,15 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public BookingResponse rejectBooking(Long id, String ownerEmail) {
-        Booking initialBooking = bookingRepository.findById(id)
+        BookingLockMetadata metadata = bookingRepository.findLockMetadataById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + id));
 
         String normalizedEmail = ownerEmail != null ? ownerEmail.trim().toLowerCase() : "";
-        if (!initialBooking.getOwner().getEmail().equalsIgnoreCase(normalizedEmail)) {
+        if (metadata.ownerEmail() == null || !metadata.ownerEmail().equalsIgnoreCase(normalizedEmail)) {
             throw new UnauthorizedActionException("You are not authorized to reject this booking as you are not the equipment owner.");
         }
 
-        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(initialBooking.getEquipment().getId())
+        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(metadata.equipmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Associated equipment listing not found."));
 
         Booking booking = bookingRepository.findByIdWithPessimisticLock(id)
@@ -332,15 +333,15 @@ public class BookingServiceImpl implements BookingService {
     @Override
     @Transactional
     public BookingResponse completeBooking(Long id, String ownerEmail) {
-        Booking initialBooking = bookingRepository.findById(id)
+        BookingLockMetadata metadata = bookingRepository.findLockMetadataById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with ID: " + id));
 
         String normalizedEmail = ownerEmail != null ? ownerEmail.trim().toLowerCase() : "";
-        if (!initialBooking.getOwner().getEmail().equalsIgnoreCase(normalizedEmail)) {
+        if (metadata.ownerEmail() == null || !metadata.ownerEmail().equalsIgnoreCase(normalizedEmail)) {
             throw new UnauthorizedActionException("You are not authorized to mark this booking as completed as you are not the equipment owner.");
         }
 
-        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(initialBooking.getEquipment().getId())
+        Equipment equipment = equipmentRepository.findByIdWithPessimisticLock(metadata.equipmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Associated equipment listing not found."));
 
         Booking booking = bookingRepository.findByIdWithPessimisticLock(id)

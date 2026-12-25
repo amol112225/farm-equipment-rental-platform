@@ -1,7 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import enTranslations from '../locales/en.json';
-import mrTranslations from '../locales/mr.json';
-import hiTranslations from '../locales/hi.json';
 
 const STORAGE_KEY = 'agrorent_language';
 
@@ -11,11 +9,30 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'hi', label: 'Hindi', nativeLabel: 'हिन्दी', locale: 'hi-IN' },
 ];
 
-const TRANSLATIONS = {
+// Keep English eager as the zero-flash default & fallback; lazy-load Marathi and Hindi on demand.
+const loadedTranslations = {
   en: enTranslations,
-  mr: mrTranslations,
-  hi: hiTranslations,
 };
+
+const localeLoaders = {
+  mr: () => import('../locales/mr.json'),
+  hi: () => import('../locales/hi.json'),
+};
+
+function loadLocaleDictionary(code) {
+  if (loadedTranslations[code]) {
+    return Promise.resolve(loadedTranslations[code]);
+  }
+  const loader = localeLoaders[code];
+  if (!loader) {
+    return Promise.resolve(loadedTranslations.en);
+  }
+  return loader().then((mod) => {
+    const dict = mod?.default || mod;
+    loadedTranslations[code] = dict;
+    return dict;
+  });
+}
 
 const LOCALE_MAP = {
   en: 'en-IN',
@@ -68,25 +85,67 @@ export const LanguageProvider = ({ children }) => {
     return 'en';
   });
 
-  // Sync html lang attribute whenever language changes
+  // Tracks active dictionary version so rapid switching cannot let an older import win.
+  const [activeDict, setActiveDict] = useState(() => loadedTranslations[language] || loadedTranslations.en);
+  const requestIdRef = useRef(0);
+
+  // Sync html lang attribute and ensure lazily loaded dictionary matches selected language
   useEffect(() => {
     document.documentElement.lang = LOCALE_MAP[language] || 'en-IN';
+    if (loadedTranslations[language]) {
+      setActiveDict(loadedTranslations[language]);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
+    loadLocaleDictionary(language)
+      .then((dict) => {
+        if (requestIdRef.current === reqId) {
+          setActiveDict(dict);
+        }
+      })
+      .catch((err) => {
+        console.error(`[i18n] Failed to load locale "${language}". Falling back to English.`, err);
+        if (requestIdRef.current === reqId) {
+          setActiveDict(loadedTranslations.en);
+        }
+      });
   }, [language]);
 
   /**
-   * Change current language, persist in localStorage, and update UI immediately
+   * Change current language, persist in localStorage, and update UI once dictionary is ready
    */
   const changeLanguage = useCallback((newLang) => {
-    if (!TRANSLATIONS[newLang]) {
+    if (newLang !== 'en' && newLang !== 'mr' && newLang !== 'hi') {
       console.warn(`[i18n] Unsupported language requested: "${newLang}". Supported: en, mr, hi.`);
       return;
     }
-    setLanguageState(newLang);
+    const reqId = ++requestIdRef.current;
     try {
       localStorage.setItem(STORAGE_KEY, newLang);
     } catch (e) {
       console.error('[i18n] Failed to persist language to localStorage', e);
     }
+
+    if (loadedTranslations[newLang]) {
+      setActiveDict(loadedTranslations[newLang]);
+      setLanguageState(newLang);
+      return;
+    }
+
+    loadLocaleDictionary(newLang)
+      .then((dict) => {
+        if (requestIdRef.current === reqId) {
+          setActiveDict(dict);
+          setLanguageState(newLang);
+        }
+      })
+      .catch((err) => {
+        console.error(`[i18n] Failed to load locale "${newLang}". Falling back to English.`, err);
+        if (requestIdRef.current === reqId) {
+          setActiveDict(loadedTranslations.en);
+          setLanguageState('en');
+        }
+      });
   }, []);
 
   /**
@@ -98,7 +157,6 @@ export const LanguageProvider = ({ children }) => {
       if (!key) return '';
 
       // 1. Try active language
-      const activeDict = TRANSLATIONS[language] || TRANSLATIONS.en;
       let text = getNestedTranslation(activeDict, key);
 
       // 2. Fall back to English if missing in active language
@@ -106,7 +164,7 @@ export const LanguageProvider = ({ children }) => {
         if (import.meta.env.DEV) {
           console.warn(`[i18n] Missing translation for key "${key}" in language "${language}". Falling back to English.`);
         }
-        text = getNestedTranslation(TRANSLATIONS.en, key);
+        text = getNestedTranslation(loadedTranslations.en, key);
       }
 
       // 3. Fallback when key is missing completely
@@ -126,7 +184,7 @@ export const LanguageProvider = ({ children }) => {
 
       return text;
     },
-    [language]
+    [language, activeDict]
   );
 
   /**

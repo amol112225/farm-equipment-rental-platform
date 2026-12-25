@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import {
@@ -20,6 +20,8 @@ const DEFAULT_FALLBACK_IMAGE =
 const OwnerDashboardModal = ({ isOpen, onClose }) => {
   const { token, isAuthenticated } = useAuth();
   const { t, formatCurrency, formatDateTime, getBookingStatusLabel, getCategoryLabel } = useLanguage();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [bookings, setBookings] = useState([]);
   const [activeFilter, setActiveFilter] = useState('ALL');
@@ -46,16 +48,16 @@ const OwnerDashboardModal = ({ isOpen, onClose }) => {
       const response = await fetchOwnerBookings(token, filterToFetch);
       setBookings(response.data || []);
     } catch (err) {
-      setGeneralError(err.message || t('common.serverError'));
+      setGeneralError(err.message || tRef.current('common.serverError'));
     } finally {
       setIsLoading(false);
     }
-  }, [token, activeFilter, t]);
+  }, [token, activeFilter]);
 
   useEffect(() => {
     if (isOpen) {
       if (!isAuthenticated || !token) {
-        setGeneralError(t('ownerDashboard.authDesc'));
+        setGeneralError(tRef.current('ownerDashboard.authDesc'));
         setIsLoading(false);
       } else {
         loadBookings(activeFilter);
@@ -64,7 +66,7 @@ const OwnerDashboardModal = ({ isOpen, onClose }) => {
       setProcessingId(null);
       setProcessingAction('');
     }
-  }, [isOpen, isAuthenticated, token, activeFilter, loadBookings, t]);
+  }, [isOpen, isAuthenticated, token, activeFilter, loadBookings]);
 
   const handleFilterChange = (filterId) => {
     setActiveFilter(filterId);
@@ -234,6 +236,8 @@ const OwnerDashboardModal = ({ isOpen, onClose }) => {
                       <img
                         src={resolveImageUrl(booking.imageUrl) || DEFAULT_FALLBACK_IMAGE}
                         alt={booking.equipmentName}
+                        loading="lazy"
+                        decoding="async"
                         className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                         onError={(e) => {
                           e.currentTarget.src = DEFAULT_FALLBACK_IMAGE;

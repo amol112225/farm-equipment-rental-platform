@@ -19,6 +19,8 @@ import {
 const MyEquipmentModal = ({ isOpen, onClose, onRefreshData, onOpenAddEquipment }) => {
   const { token, isAuthenticated } = useAuth();
   const { t, formatCurrency, getCategoryLabel } = useLanguage();
+  const tRef = useRef(t);
+  tRef.current = t;
   const fileInputRef = useRef(null);
 
   const [myListings, setMyListings] = useState([]);
@@ -73,11 +75,11 @@ const MyEquipmentModal = ({ isOpen, onClose, onRefreshData, onOpenAddEquipment }
       const response = await fetchMyEquipment(token);
       setMyListings(response.data || []);
     } catch (err) {
-      setGeneralError(err.message || t('common.serverError'));
+      setGeneralError(err.message || tRef.current('common.serverError'));
     } finally {
       setIsLoading(false);
     }
-  }, [token, t]);
+  }, [token]);
 
   useEffect(() => {
     if (isOpen) {

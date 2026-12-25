@@ -1,12 +1,15 @@
 import { API_BASE_URL, handleResponse } from './api';
+import {
+  CACHE_TTL,
+  getCachedOrFetch,
+  invalidateCacheKey,
+  invalidateCachePrefix,
+} from './apiCache';
 
 /**
  * Service module for Equipment and Owner Ratings & Reviews API communication.
+ * Uses the shared TTL-backed apiCache with in-flight deduplication and targeted invalidation.
  */
-
-// Memory caches for equipment and owner rating summaries to avoid duplicate requests
-const equipmentRatingCache = new Map();
-const ownerRatingCache = new Map();
 
 /**
  * Submit a star rating and optional feedback for a completed booking.
@@ -27,25 +30,37 @@ export async function submitReview(payload, token) {
 
   const json = await handleResponse(response);
 
-  // Invalidate cache for this equipment and owner if cached
-  if (json?.data?.equipmentId) {
-    equipmentRatingCache.delete(json.data.equipmentId);
+  const equipmentId = json?.data?.equipmentId ?? payload?.equipmentId ?? null;
+  const ownerId = json?.data?.ownerId ?? null;
+
+  // Invalidate equipment-specific caches
+  if (equipmentId !== null && equipmentId !== undefined) {
+    invalidateCacheKey(`reviews:equipment:${equipmentId}`, 'public');
+    invalidateCacheKey(`reviews:equipment-summary:${equipmentId}`, 'public');
+    invalidateCacheKey(`equipment:detail:${equipmentId}`, 'public');
   } else {
-    equipmentRatingCache.clear();
+    invalidateCachePrefix('reviews:equipment', 'public');
   }
 
-  if (json?.data?.ownerId) {
-    ownerRatingCache.delete(json.data.ownerId);
+  // Invalidate owner-wide caches
+  if (ownerId !== null && ownerId !== undefined) {
+    invalidateCacheKey(`reviews:owner:${ownerId}`, 'public');
+    invalidateCacheKey(`reviews:owner-summary:${ownerId}`, 'public');
   } else {
-    ownerRatingCache.clear();
+    invalidateCachePrefix('reviews:owner', 'public');
   }
+
+  // Refresh listing cards and current user's reviewed-booking IDs + own equipment ratings
+  invalidateCachePrefix('equipment:list', 'public');
+  invalidateCacheKey('equipment:my', 'user');
+  invalidateCacheKey('reviews:my:reviewed-ids', 'user');
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('agrorent:review-submitted', {
         detail: {
-          ownerId: json?.data?.ownerId,
-          equipmentId: json?.data?.equipmentId,
+          ownerId,
+          equipmentId,
           bookingId: payload?.bookingId,
         },
       })
@@ -59,17 +74,28 @@ export async function submitReview(payload, token) {
  * Fetch all reviews for a specific equipment item.
  *
  * @param {number} equipmentId
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<any>}
  */
-export async function fetchEquipmentReviews(equipmentId) {
-  const response = await fetch(`${API_BASE_URL}/reviews/equipment/${equipmentId}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
+export async function fetchEquipmentReviews(equipmentId, options = {}) {
+  return getCachedOrFetch(
+    `reviews:equipment:${equipmentId}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/reviews/equipment/${equipmentId}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.REVIEWS_LIST,
+      scope: 'public',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
@@ -80,44 +106,52 @@ export async function fetchEquipmentReviews(equipmentId) {
  * @returns {Promise<any>}
  */
 export async function fetchEquipmentRatingSummary(equipmentId, useCache = true) {
-  if (useCache && equipmentRatingCache.has(equipmentId)) {
-    return equipmentRatingCache.get(equipmentId);
-  }
+  return getCachedOrFetch(
+    `reviews:equipment-summary:${equipmentId}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/reviews/equipment/${equipmentId}/summary`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
 
-  const promise = fetch(`${API_BASE_URL}/reviews/equipment/${equipmentId}/summary`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
+      return handleResponse(response);
     },
-  })
-    .then(handleResponse)
-    .catch((err) => {
-      equipmentRatingCache.delete(equipmentId);
-      throw err;
-    });
-
-  if (useCache) {
-    equipmentRatingCache.set(equipmentId, promise);
-  }
-
-  return promise;
+    {
+      ttlMs: CACHE_TTL.RATING_SUMMARY,
+      scope: 'public',
+      forceRefresh: !useCache,
+    }
+  );
 }
 
 /**
  * Fetch all reviews received by a specific equipment owner across all their equipment.
  *
  * @param {number} ownerId
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<any>}
  */
-export async function fetchOwnerReviews(ownerId) {
-  const response = await fetch(`${API_BASE_URL}/reviews/owner/${ownerId}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
+export async function fetchOwnerReviews(ownerId, options = {}) {
+  return getCachedOrFetch(
+    `reviews:owner:${ownerId}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/reviews/owner/${ownerId}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.REVIEWS_LIST,
+      scope: 'public',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
@@ -128,31 +162,29 @@ export async function fetchOwnerReviews(ownerId) {
  * @returns {Promise<any>}
  */
 export async function fetchOwnerRatingSummary(ownerId, useCache = true) {
-  if (useCache && ownerRatingCache.has(ownerId)) {
-    return ownerRatingCache.get(ownerId);
-  }
+  return getCachedOrFetch(
+    `reviews:owner-summary:${ownerId}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/reviews/owner/${ownerId}/summary`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
 
-  const promise = fetch(`${API_BASE_URL}/reviews/owner/${ownerId}/summary`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
+      return handleResponse(response);
     },
-  })
-    .then(handleResponse)
-    .catch((err) => {
-      ownerRatingCache.delete(ownerId);
-      throw err;
-    });
-
-  if (useCache) {
-    ownerRatingCache.set(ownerId, promise);
-  }
-
-  return promise;
+    {
+      ttlMs: CACHE_TTL.RATING_SUMMARY,
+      scope: 'public',
+      forceRefresh: !useCache,
+    }
+  );
 }
 
 /**
  * Check review eligibility for a specific booking.
+ * Intentionally NOT cached so eligibility always reflects current server state.
  *
  * @param {number} bookingId
  * @param {string} token
@@ -172,18 +204,30 @@ export async function checkReviewEligibility(bookingId, token) {
 
 /**
  * Retrieve list of booking IDs already reviewed by the authenticated renter.
+ * User-scoped cache invalidated automatically after submitReview().
  *
  * @param {string} token
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<any>}
  */
-export async function fetchMyReviewedBookingIds(token) {
-  const response = await fetch(`${API_BASE_URL}/reviews/my/reviewed-booking-ids`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-  });
+export async function fetchMyReviewedBookingIds(token, options = {}) {
+  return getCachedOrFetch(
+    'reviews:my:reviewed-ids',
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/reviews/my/reviewed-booking-ids`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.REVIEWED_IDS,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }

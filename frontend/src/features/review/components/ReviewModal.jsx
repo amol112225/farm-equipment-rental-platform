@@ -57,13 +57,10 @@ const ReviewModal = ({ isOpen, booking, onClose, onSuccess }) => {
 
       const response = await submitReview(payload, token);
       setSubmitSuccess(true);
-
-      setTimeout(() => {
-        if (onSuccess) {
-          onSuccess(response.data || payload);
-        }
-        onClose();
-      }, 1200);
+      if (onSuccess) {
+        onSuccess(response.data || payload);
+      }
+      onClose();
     } catch (err) {
       const msg = err.errors
         ? Object.values(err.errors).join(', ')

@@ -5,6 +5,20 @@
  */
 
 import { API_BASE_URL, handleResponse } from './api';
+import {
+  CACHE_TTL,
+  getCachedOrFetch,
+  invalidateCacheKey,
+  invalidateCachePrefix,
+} from './apiCache';
+
+function invalidateEquipmentCaches(equipmentId = null) {
+  invalidateCacheKey('equipment:my', 'user');
+  invalidateCachePrefix('equipment:list', 'public');
+  if (equipmentId !== null && equipmentId !== undefined) {
+    invalidateCacheKey(`equipment:detail:${equipmentId}`, 'public');
+  }
+}
 
 /**
  * Resolves an image URL or relative path to a full accessible URL.
@@ -24,63 +38,101 @@ export function resolveImageUrl(url) {
 
 /**
  * Fetch available equipment listings with optional filters.
+ * Cached briefly keyed by all normalized filter parameters.
  * @param {Object} params { keyword, category, location }
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<List<EquipmentResponse>>
  */
-export async function fetchPublicEquipment(params = {}) {
+export async function fetchPublicEquipment(params = {}, options = {}) {
+  const keyword = params.keyword ? params.keyword.trim() : '';
+  const category = params.category && params.category.trim() && params.category !== 'All Categories'
+    ? params.category.trim()
+    : '';
+  const location = params.location ? params.location.trim() : '';
+
   const queryParams = new URLSearchParams();
-  if (params.keyword && params.keyword.trim()) {
-    queryParams.append('keyword', params.keyword.trim());
-  }
-  if (params.category && params.category.trim() && params.category !== 'All Categories') {
-    queryParams.append('category', params.category.trim());
-  }
-  if (params.location && params.location.trim()) {
-    queryParams.append('location', params.location.trim());
-  }
+  if (keyword) queryParams.append('keyword', keyword);
+  if (category) queryParams.append('category', category);
+  if (location) queryParams.append('location', location);
 
-  const url = `${API_BASE_URL}/equipment${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
+  const queryString = queryParams.toString();
+  const cacheKey = `equipment:list:${queryString || 'all'}`;
+  const url = `${API_BASE_URL}/equipment${queryString ? '?' + queryString : ''}`;
+
+  return getCachedOrFetch(
+    cacheKey,
+    async () => {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      return handleResponse(response);
     },
-  });
-
-  return handleResponse(response);
+    {
+      ttlMs: CACHE_TTL.PUBLIC_EQUIPMENT_LIST,
+      scope: 'public',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
  * Fetch single equipment listing by ID.
  * @param {number|string} id
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<EquipmentResponse>
  */
-export async function fetchEquipmentById(id) {
-  const response = await fetch(`${API_BASE_URL}/equipment/${id}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
+export async function fetchEquipmentById(id, options = {}) {
+  return getCachedOrFetch(
+    `equipment:detail:${id}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/equipment/${id}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.EQUIPMENT_DETAIL,
+      scope: 'public',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
  * Fetch authenticated farmer's own listings (including unavailable).
+ * User-scoped cache so different farmers never share listings.
  * @param {string} token Bearer JWT Token
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<List<EquipmentResponse>>
  */
-export async function fetchMyEquipment(token) {
-  const response = await fetch(`${API_BASE_URL}/equipment/my`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+export async function fetchMyEquipment(token, options = {}) {
+  return getCachedOrFetch(
+    'equipment:my',
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/equipment/my`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.MY_EQUIPMENT,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
@@ -129,7 +181,9 @@ export async function createEquipment(equipmentData, token) {
     body: isFormData ? equipmentData : JSON.stringify(equipmentData),
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(json?.data?.id ?? null);
+  return json;
 }
 
 /**
@@ -154,7 +208,9 @@ export async function uploadEquipmentPhotos(equipmentId, files, token) {
     body: formData,
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(equipmentId);
+  return json;
 }
 
 /**
@@ -173,7 +229,9 @@ export async function deleteEquipmentPhoto(equipmentId, photoId, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(equipmentId);
+  return json;
 }
 
 /**
@@ -192,7 +250,9 @@ export async function setPrimaryEquipmentPhoto(equipmentId, photoId, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(equipmentId);
+  return json;
 }
 
 /**
@@ -212,7 +272,9 @@ export async function updateEquipment(id, equipmentData, token) {
     body: JSON.stringify(equipmentData),
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(id);
+  return json;
 }
 
 /**
@@ -230,5 +292,7 @@ export async function deleteEquipment(id, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateEquipmentCaches(id);
+  return json;
 }

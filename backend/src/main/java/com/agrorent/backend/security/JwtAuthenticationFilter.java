@@ -1,15 +1,14 @@
 package com.agrorent.backend.security;
 
-import com.agrorent.backend.model.Farmer;
-import com.agrorent.backend.repository.FarmerRepository;
+import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -21,18 +20,17 @@ import java.util.Optional;
 
 /**
  * Filter that intercepts HTTP requests, extracts the JWT Bearer token,
- * validates the signature/expiration, and populates the SecurityContext.
+ * validates signature/expiration and extracts claims in a single pass,
+ * and populates the SecurityContext.
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtTokenProvider tokenProvider;
-    private final FarmerRepository farmerRepository;
 
     @Autowired
-    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider, FarmerRepository farmerRepository) {
+    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider) {
         this.tokenProvider = tokenProvider;
-        this.farmerRepository = farmerRepository;
     }
 
     @Override
@@ -47,18 +45,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             String jwt = getJwtFromRequest(request);
 
-            if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
-                String email = tokenProvider.getEmailFromToken(jwt);
+            if (StringUtils.hasText(jwt)) {
+                Optional<Claims> claimsOpt = tokenProvider.parseAndValidateClaims(jwt);
 
-                if (StringUtils.hasText(email)) {
-                    UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
-                            email,
-                            null,
-                            Collections.singletonList(new SimpleGrantedAuthority("ROLE_FARMER"))
-                    );
-                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                if (claimsOpt.isPresent()) {
+                    String email = claimsOpt.get().getSubject();
 
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                    if (StringUtils.hasText(email)) {
+                        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                                email,
+                                null,
+                                Collections.singletonList(new SimpleGrantedAuthority("ROLE_FARMER"))
+                        );
+                        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+
+                        SecurityContextHolder.getContext().setAuthentication(authentication);
+                    }
                 }
             }
         } catch (Exception ex) {

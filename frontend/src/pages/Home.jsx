@@ -1,12 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Navbar from '../components/layout/Navbar';
 import HomeSearch from '../components/home/HomeSearch';
 import EquipmentCard from '../features/equipment/components/EquipmentCard';
 import BookingModal from '../components/home/BookingModal';
-import AddEquipmentModal from '../features/equipment/components/AddEquipmentModal';
-import MyEquipmentModal from '../features/equipment/components/MyEquipmentModal';
-import MyBookingsModal from '../features/booking/components/MyBookingsModal';
-import OwnerDashboardModal from '../features/dashboard/components/OwnerDashboardModal';
 import { fetchPublicEquipment } from '../services/equipmentService';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -16,9 +12,12 @@ import { useLanguage } from '../context/LanguageContext';
  * Integrated with Spring Boot REST API for public equipment browsing,
  * rental booking creation, equipment management, and multilingual translations.
  */
-const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
-  const { isAuthenticated } = useAuth();
+const Home = ({ isActive = true, onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
+  useAuth();
   const { t } = useLanguage();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const needsRefreshOnActivateRef = useRef(false);
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState('');
@@ -33,12 +32,8 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
   // Modals and Notices State
   const [selectedEquipment, setSelectedEquipment] = useState(null);
   const [initialShowReviews, setInitialShowReviews] = useState(false);
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isMyModalOpen, setIsMyModalOpen] = useState(false);
-  const [isMyBookingsOpen, setIsMyBookingsOpen] = useState(false);
-  const [isOwnerDashboardOpen, setIsOwnerDashboardOpen] = useState(false);
-  const [unimplementedNotice, setUnimplementedNotice] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
+  const hasLoadedInitialRef = useRef(false);
 
   /**
    * Fetch public equipment from backend API with active search parameters.
@@ -54,14 +49,20 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
       });
       setEquipmentList(response.data || []);
     } catch (err) {
-      setApiError(err.message || t('common.serverError'));
+      setApiError(err.message || tRef.current('common.serverError'));
     } finally {
       setIsLoading(false);
     }
-  }, [searchTerm, activeCategory, locationSearch, t]);
+  }, [searchTerm, activeCategory, locationSearch]);
 
-  // Debounced API fetch when search filters change
+  // Fetch immediately on initial mount (0ms delay); debounce only subsequent filter typing.
   useEffect(() => {
+    if (!hasLoadedInitialRef.current) {
+      hasLoadedInitialRef.current = true;
+      loadEquipment();
+      return;
+    }
+
     const handler = setTimeout(() => {
       loadEquipment();
     }, 300);
@@ -69,16 +70,28 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
     return () => clearTimeout(handler);
   }, [loadEquipment]);
 
-  // Automatically refresh equipment cards when a new review is submitted
+  // Automatically refresh equipment cards when a new review is submitted.
+  // If Home is hidden (kept mounted persistently), defer refresh until it becomes active again.
   useEffect(() => {
     const handleReviewSubmitted = () => {
-      loadEquipment();
+      if (isActive) {
+        loadEquipment();
+      } else {
+        needsRefreshOnActivateRef.current = true;
+      }
     };
     window.addEventListener('agrorent:review-submitted', handleReviewSubmitted);
     return () => {
       window.removeEventListener('agrorent:review-submitted', handleReviewSubmitted);
     };
-  }, [loadEquipment]);
+  }, [isActive, loadEquipment]);
+
+  useEffect(() => {
+    if (isActive && needsRefreshOnActivateRef.current) {
+      needsRefreshOnActivateRef.current = false;
+      loadEquipment();
+    }
+  }, [isActive, loadEquipment]);
 
   const handleResetFilters = () => {
     setSearchTerm('');
@@ -107,24 +120,9 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
     }, 5000);
   };
 
-  const handleListingCreated = (message) => {
-    setToastMessage(message || t('home.listingCreatedSuccess'));
-    setTimeout(() => setToastMessage(null), 5000);
-    loadEquipment();
-  };
-
   const handleSelectEquipmentToRent = (item, openReviews = false) => {
     setInitialShowReviews(openReviews);
     setSelectedEquipment(item);
-  };
-
-  const handleOpenAddModal = () => {
-    if (isAuthenticated) {
-      setIsAddModalOpen(true);
-    } else {
-      setUnimplementedNotice(t('home.loginRequiredToList'));
-      setTimeout(() => setUnimplementedNotice(null), 4000);
-    }
   };
 
   return (
@@ -136,13 +134,6 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
         onOpenOwnerDashboard={onNavigateToOwnerDashboard}
         onNavigateToHome={() => {}}
       />
-
-      {/* Unobtrusive Notice for Pending Actions */}
-      {unimplementedNotice && (
-        <div className="bg-amber-50 text-amber-900 border-b border-amber-200 text-center py-2.5 px-4 text-xs font-medium sticky top-16 z-40 transition-all">
-          ℹ️ {unimplementedNotice}
-        </div>
-      )}
 
       {/* Confirmation Toast */}
       {toastMessage && (
@@ -249,32 +240,6 @@ const Home = ({ onNavigateToOwnerDashboard, onNavigateToMyBookings }) => {
           onConfirm={handleBookingConfirm}
         />
       )}
-
-      <AddEquipmentModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        onSuccess={handleListingCreated}
-      />
-
-      <MyEquipmentModal
-        isOpen={isMyModalOpen}
-        onClose={() => setIsMyModalOpen(false)}
-        onRefreshData={loadEquipment}
-        onOpenAddEquipment={() => {
-          setIsMyModalOpen(false);
-          handleOpenAddModal();
-        }}
-      />
-
-      <MyBookingsModal
-        isOpen={isMyBookingsOpen}
-        onClose={() => setIsMyBookingsOpen(false)}
-      />
-
-      <OwnerDashboardModal
-        isOpen={isOwnerDashboardOpen}
-        onClose={() => setIsOwnerDashboardOpen(false)}
-      />
 
       {/* Footer */}
       <footer className="bg-slate-900 text-slate-400 py-8 px-4 border-t border-slate-800 mt-12">

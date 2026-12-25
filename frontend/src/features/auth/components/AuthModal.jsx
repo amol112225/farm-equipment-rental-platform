@@ -65,10 +65,8 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login' }) => {
     try {
       await login(loginEmail, loginPassword);
       setSuccessMessage(t('auth.loginSuccess'));
-      setTimeout(() => {
-        setIsSubmitting(false);
-        onClose();
-      }, 400);
+      setIsSubmitting(false);
+      onClose();
     } catch (err) {
       setIsSubmitting(false);
       if (err.errors) {

@@ -5,6 +5,20 @@
  */
 
 import { API_BASE_URL, handleResponse } from './api';
+import {
+  CACHE_TTL,
+  getCachedOrFetch,
+  invalidateCacheKey,
+  invalidateCachePrefix,
+} from './apiCache';
+
+function invalidateBookingAndAvailabilityCaches(equipmentId = null) {
+  invalidateCachePrefix('bookings:', 'user');
+  invalidateCachePrefix('equipment:list', 'public');
+  if (equipmentId !== null && equipmentId !== undefined) {
+    invalidateCacheKey(`equipment:detail:${equipmentId}`, 'public');
+  }
+}
 
 /**
  * Create a new equipment rental booking request.
@@ -22,42 +36,67 @@ export async function createBooking(data, token) {
     body: JSON.stringify(data),
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateBookingAndAvailabilityCaches(json?.data?.equipmentId ?? data?.equipmentId ?? null);
+  return json;
 }
 
 /**
  * Fetch all bookings created by the authenticated farmer.
+ * User-scoped cache with short TTL so booking statuses remain fresh.
  * @param {string} token Bearer JWT token
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<List<BookingResponse>>
  */
-export async function fetchMyBookings(token) {
-  const response = await fetch(`${API_BASE_URL}/bookings/my`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+export async function fetchMyBookings(token, options = {}) {
+  return getCachedOrFetch(
+    'bookings:my',
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/bookings/my`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.BOOKINGS,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
  * Fetch single booking details by ID owned by the renter.
  * @param {number|string} id
  * @param {string} token Bearer JWT token
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<BookingResponse>
  */
-export async function fetchBookingById(id, token) {
-  const response = await fetch(`${API_BASE_URL}/bookings/${id}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+export async function fetchBookingById(id, token, options = {}) {
+  return getCachedOrFetch(
+    `bookings:renter:${id}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/bookings/${id}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.BOOKINGS,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
@@ -75,7 +114,9 @@ export async function cancelBooking(id, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateBookingAndAvailabilityCaches(json?.data?.equipmentId ?? null);
+  return json;
 }
 
 /**
@@ -108,41 +149,66 @@ export async function checkAvailability(equipmentId, startDateTime, duration, to
  * Fetch all equipment bookings owned by the authenticated farmer.
  * @param {string} token Bearer JWT token
  * @param {string} [statusFilter] Optional status filter (e.g. 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED')
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<List<BookingResponse>>
  */
-export async function fetchOwnerBookings(token, statusFilter) {
+export async function fetchOwnerBookings(token, statusFilter, options = {}) {
+  const normalizedStatus = statusFilter && statusFilter.toUpperCase() !== 'ALL'
+    ? statusFilter.toUpperCase()
+    : 'ALL';
   let url = `${API_BASE_URL}/bookings/owner`;
-  if (statusFilter && statusFilter.toUpperCase() !== 'ALL') {
-    url += `?status=${encodeURIComponent(statusFilter.toUpperCase())}`;
+  if (normalizedStatus !== 'ALL') {
+    url += `?status=${encodeURIComponent(normalizedStatus)}`;
   }
 
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+  return getCachedOrFetch(
+    `bookings:owner:${normalizedStatus}`,
+    async () => {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.BOOKINGS,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
  * Fetch single booking details by ID owned by the equipment owner.
  * @param {number|string} id
  * @param {string} token Bearer JWT token
+ * @param {Object} [options] { forceRefresh }
  * @returns {Promise<Object>} ApiResponse<BookingResponse>
  */
-export async function fetchOwnerBookingById(id, token) {
-  const response = await fetch(`${API_BASE_URL}/bookings/owner/${id}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+export async function fetchOwnerBookingById(id, token, options = {}) {
+  return getCachedOrFetch(
+    `bookings:owner-detail:${id}`,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/bookings/owner/${id}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.BOOKINGS,
+      scope: 'user',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
 }
 
 /**
@@ -160,7 +226,9 @@ export async function approveOwnerBooking(id, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateBookingAndAvailabilityCaches(json?.data?.equipmentId ?? null);
+  return json;
 }
 
 /**
@@ -178,7 +246,9 @@ export async function rejectOwnerBooking(id, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateBookingAndAvailabilityCaches(json?.data?.equipmentId ?? null);
+  return json;
 }
 
 /**
@@ -196,6 +266,8 @@ export async function completeOwnerBooking(id, token) {
     },
   });
 
-  return handleResponse(response);
+  const json = await handleResponse(response);
+  invalidateBookingAndAvailabilityCaches(json?.data?.equipmentId ?? null);
+  return json;
 }
 

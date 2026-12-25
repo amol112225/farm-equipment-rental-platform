@@ -22,7 +22,7 @@ class FilterChainInspectionTest {
     @EnableWebSecurity
     static class TestConfig extends SecurityConfig {
         public TestConfig() {
-            super(new JwtAuthenticationFilter(null, null), new CustomAuthenticationEntryPoint());
+            super(new JwtAuthenticationFilter(null), new CustomAuthenticationEntryPoint());
         }
     }
 
@@ -107,6 +107,40 @@ class FilterChainInspectionTest {
                 response.getHeader("Access-Control-Allow-Origin"));
         assertEquals("true", response.getHeader("Access-Control-Allow-Credentials"));
 
+        context.close();
+    }
+
+    @Test
+    @DisplayName("Protected endpoint rejects unauthenticated request with HTTP 401")
+    void testProtectedEndpointRequiresAuthentication() throws Exception {
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+        context.register(TestConfig.class);
+        context.refresh();
+
+        SecurityFilterChain filterChain = context.getBean(SecurityFilterChain.class);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/bookings/my");
+        request.setServletPath("/api/bookings/my");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        List<Filter> filters = filterChain.getFilters();
+        class Runner {
+            int current = 0;
+            void doFilter(jakarta.servlet.ServletRequest req, jakarta.servlet.ServletResponse res) throws Exception {
+                if (current < filters.size()) {
+                    Filter f = filters.get(current++);
+                    f.doFilter(req, res, (r, s) -> {
+                        try {
+                            doFilter(r, s);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                    });
+                }
+            }
+        }
+
+        new Runner().doFilter(request, response);
+        assertEquals(401, response.getStatus(), "Unauthenticated access to /api/bookings/my must return 401");
         context.close();
     }
 }

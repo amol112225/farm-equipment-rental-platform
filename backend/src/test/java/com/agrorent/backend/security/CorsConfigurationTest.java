@@ -16,7 +16,7 @@ class CorsConfigurationTest {
     @Test
     @DisplayName("Should allow production Vercel frontend origin and required methods/headers")
     void testCorsConfigurationAllowsVercelOrigin() {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         CustomAuthenticationEntryPoint authEntryPoint = new CustomAuthenticationEntryPoint();
 
         SecurityConfig securityConfig = new SecurityConfig(jwtFilter, authEntryPoint);
@@ -61,7 +61,7 @@ class CorsConfigurationTest {
     @Test
     @DisplayName("Should validate preflight origin check for Vercel frontend")
     void testPreflightCheckForVercelOrigin() {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         CustomAuthenticationEntryPoint authEntryPoint = new CustomAuthenticationEntryPoint();
 
         SecurityConfig securityConfig = new SecurityConfig(jwtFilter, authEntryPoint);
@@ -84,7 +84,7 @@ class CorsConfigurationTest {
     @Test
     @DisplayName("JwtAuthenticationFilter should bypass OPTIONS preflight requests")
     void testJwtFilterBypassesOptionsPreflight() {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         MockHttpServletRequest optionsRequest = new MockHttpServletRequest("OPTIONS", "/api/equipment");
         MockHttpServletRequest getRequest = new MockHttpServletRequest("GET", "/api/equipment");
 

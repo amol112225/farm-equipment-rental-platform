@@ -2,11 +2,15 @@ package com.agrorent.backend.service;
 
 import com.agrorent.backend.dto.EquipmentCreateRequest;
 import com.agrorent.backend.dto.EquipmentResponse;
+import com.agrorent.backend.dto.EquipmentSummaryRow;
 import com.agrorent.backend.dto.EquipmentUpdateRequest;
+import com.agrorent.backend.dto.RatingAggregate;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
 import com.agrorent.backend.model.Equipment;
+import com.agrorent.backend.model.EquipmentImage;
 import com.agrorent.backend.model.Farmer;
+import com.agrorent.backend.repository.EquipmentImageRepository;
 import com.agrorent.backend.repository.EquipmentRepository;
 import com.agrorent.backend.repository.FarmerRepository;
 import com.agrorent.backend.repository.ReviewRepository;
@@ -15,11 +19,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -39,15 +43,21 @@ class EquipmentServiceImplTest {
     @Mock
     private ReviewRepository reviewRepository;
 
-    @InjectMocks
+    @Mock
+    private EquipmentImageRepository equipmentImageRepository;
+
     private EquipmentServiceImpl equipmentService;
 
     private Farmer mockFarmer1;
     private Farmer mockFarmer2;
     private Equipment mockEquipment;
+    private EquipmentSummaryRow mockEquipmentRow;
 
     @BeforeEach
     void setUp() {
+        equipmentService = new EquipmentServiceImpl(
+                equipmentRepository, farmerRepository, reviewRepository, equipmentImageRepository, null, null);
+
         mockFarmer1 = new Farmer();
         mockFarmer1.setId(1L);
         mockFarmer1.setFullName("John Farmer");
@@ -74,6 +84,12 @@ class EquipmentServiceImplTest {
         mockEquipment.setImageUrl("https://example.com/tractor.jpg");
         mockEquipment.setIsAvailable(true);
         mockEquipment.setOwner(mockFarmer1);
+
+        mockEquipmentRow = new EquipmentSummaryRow(
+                100L, "John Deere Tractor", "Tractors", "50 HP 4WD Tractor",
+                new BigDecimal("500.00"), "hour", "instant", "Punjab",
+                "https://example.com/tractor.jpg", true, 1L, "John Farmer", null, null
+        );
     }
 
     @Test
@@ -110,6 +126,8 @@ class EquipmentServiceImplTest {
         assertTrue(response.getIsAvailable());
 
         verify(equipmentRepository).save(any(Equipment.class));
+        verify(reviewRepository, never()).findRatingSummaryByEquipmentId(anyLong());
+        verify(reviewRepository, never()).countByEquipmentId(anyLong());
     }
 
     @Test
@@ -126,7 +144,7 @@ class EquipmentServiceImplTest {
     @Test
     @DisplayName("Should retrieve public equipment details if available")
     void testGetPublicEquipmentByIdSuccess() {
-        when(equipmentRepository.findById(100L)).thenReturn(Optional.of(mockEquipment));
+        when(equipmentRepository.findByIdProjected(100L)).thenReturn(Optional.of(mockEquipmentRow));
 
         EquipmentResponse response = equipmentService.getPublicEquipmentById(100L);
 
@@ -138,12 +156,16 @@ class EquipmentServiceImplTest {
     @Test
     @DisplayName("Should throw ResourceNotFoundException when public listing is unavailable or missing")
     void testGetPublicEquipmentByIdNotFoundOrUnavailable() {
-        when(equipmentRepository.findById(999L)).thenReturn(Optional.empty());
+        when(equipmentRepository.findByIdProjected(999L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> equipmentService.getPublicEquipmentById(999L));
 
-        mockEquipment.setIsAvailable(false);
-        when(equipmentRepository.findById(100L)).thenReturn(Optional.of(mockEquipment));
+        EquipmentSummaryRow unavailableRow = new EquipmentSummaryRow(
+                100L, "John Deere Tractor", "Tractors", "50 HP 4WD Tractor",
+                new BigDecimal("500.00"), "hour", "instant", "Punjab",
+                "https://example.com/tractor.jpg", false, 1L, "John Farmer", null, null
+        );
+        when(equipmentRepository.findByIdProjected(100L)).thenReturn(Optional.of(unavailableRow));
 
         assertThrows(ResourceNotFoundException.class, () -> equipmentService.getPublicEquipmentById(100L));
     }
@@ -151,8 +173,8 @@ class EquipmentServiceImplTest {
     @Test
     @DisplayName("Should return filtered available public equipment listings")
     void testSearchPublicEquipment() {
-        when(equipmentRepository.searchPublicEquipment(anyString(), anyString(), anyString()))
-                .thenReturn(List.of(mockEquipment));
+        when(equipmentRepository.searchPublicEquipmentProjected(anyString(), anyString(), anyString()))
+                .thenReturn(List.of(mockEquipmentRow));
 
         List<EquipmentResponse> results = equipmentService.searchPublicEquipment("Tractor", "Tractors", "Punjab");
 
@@ -161,15 +183,37 @@ class EquipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Should return authenticated farmer's own equipment listings")
+    @DisplayName("Should return authenticated farmer's own equipment listings without redundant existsByEmail when listings exist")
     void testGetFarmerOwnEquipment() {
-        when(farmerRepository.existsByEmail("john@farm.com")).thenReturn(true);
-        when(equipmentRepository.findByOwnerEmail("john@farm.com")).thenReturn(List.of(mockEquipment));
+        when(equipmentRepository.findByOwnerEmailProjected("john@farm.com")).thenReturn(List.of(mockEquipmentRow));
 
-        List<EquipmentResponse> results = equipmentService.getFarmerOwnEquipment("john@farm.com");
+        List<EquipmentResponse> results = equipmentService.getFarmerOwnEquipment("John@Farm.com");
 
         assertEquals(1, results.size());
         assertEquals("John Deere Tractor", results.get(0).getName());
+        verify(farmerRepository, never()).existsByEmail(anyString());
+    }
+
+    @Test
+    @DisplayName("Should return empty list when existing farmer has zero equipment listings")
+    void testGetFarmerOwnEquipmentEmptyListExistingFarmer() {
+        when(equipmentRepository.findByOwnerEmailProjected("john@farm.com")).thenReturn(Collections.emptyList());
+        when(farmerRepository.existsByEmail("john@farm.com")).thenReturn(true);
+
+        List<EquipmentResponse> results = equipmentService.getFarmerOwnEquipment("John@Farm.com");
+
+        assertTrue(results.isEmpty());
+        verify(farmerRepository).existsByEmail("john@farm.com");
+    }
+
+    @Test
+    @DisplayName("Should throw ResourceNotFoundException when nonexistent farmer requests own equipment")
+    void testGetFarmerOwnEquipmentEmptyListMissingFarmerThrows404() {
+        when(equipmentRepository.findByOwnerEmailProjected("ghost@farm.com")).thenReturn(Collections.emptyList());
+        when(farmerRepository.existsByEmail("ghost@farm.com")).thenReturn(false);
+
+        assertThrows(ResourceNotFoundException.class, () -> equipmentService.getFarmerOwnEquipment("ghost@farm.com"));
+        verify(farmerRepository).existsByEmail("ghost@farm.com");
     }
 
     @Test
@@ -230,11 +274,10 @@ class EquipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Should populate equipment rating and review count from reviewRepository by equipment ID")
+    @DisplayName("Should populate equipment rating and review count using single aggregate query by equipment ID")
     void testEquipmentResponseIncludesEquipmentRatingAndReviewCount() {
-        when(equipmentRepository.findById(100L)).thenReturn(Optional.of(mockEquipment));
-        when(reviewRepository.countByEquipmentId(100L)).thenReturn(5L);
-        when(reviewRepository.getAverageRatingByEquipmentId(100L)).thenReturn(4.6666);
+        when(equipmentRepository.findByIdProjected(100L)).thenReturn(Optional.of(mockEquipmentRow));
+        when(reviewRepository.findRatingSummaryByEquipmentId(100L)).thenReturn(new RatingAggregate(5L, 4.6666));
 
         EquipmentResponse response = equipmentService.getPublicEquipmentById(100L);
 
@@ -243,8 +286,9 @@ class EquipmentServiceImplTest {
         assertEquals(5L, response.getTotalReviews());
         assertEquals(4.7, response.getOwnerRating());
         assertEquals(5L, response.getOwnerTotalReviews());
-        verify(reviewRepository).countByEquipmentId(100L);
-        verify(reviewRepository).getAverageRatingByEquipmentId(100L);
+        verify(reviewRepository).findRatingSummaryByEquipmentId(100L);
+        verify(reviewRepository, never()).countByEquipmentId(anyLong());
+        verify(reviewRepository, never()).getAverageRatingByEquipmentId(anyLong());
         verify(reviewRepository, never()).countByOwnerId(anyLong());
     }
 
@@ -312,26 +356,28 @@ class EquipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Should use batch rating summaries in searchPublicEquipment without individual N+1 review queries")
+    @DisplayName("Should use batch rating summaries and single batched image query in searchPublicEquipment")
     void testSearchPublicEquipmentUsesBatchRatingSummaries() {
-        Equipment mockEquipment2 = new Equipment();
-        mockEquipment2.setId(200L);
-        mockEquipment2.setName("Combine Harvester");
-        mockEquipment2.setCategory("Harvesters");
-        mockEquipment2.setPrice(new BigDecimal("2500.00"));
-        mockEquipment2.setPriceUnit("day");
-        mockEquipment2.setBookingType("request");
-        mockEquipment2.setLocation("Punjab");
-        mockEquipment2.setIsAvailable(true);
-        mockEquipment2.setOwner(mockFarmer1);
+        EquipmentSummaryRow row2 = new EquipmentSummaryRow(
+                200L, "Combine Harvester", "Harvesters", null,
+                new BigDecimal("2500.00"), "day", "request", "Punjab",
+                null, true, 1L, "John Farmer", null, null
+        );
 
-        when(equipmentRepository.searchPublicEquipment("Tractor", null, null))
-                .thenReturn(List.of(mockEquipment, mockEquipment2));
+        Equipment eq1 = new Equipment();
+        eq1.setId(100L);
+        EquipmentImage img1 = new EquipmentImage(eq1, "https://cdn.example.com/1.jpg", 0, true);
+        img1.setId(10L);
+
+        when(equipmentRepository.searchPublicEquipmentProjected("Tractor", null, null))
+                .thenReturn(List.of(mockEquipmentRow, row2));
+        when(equipmentImageRepository.findByEquipmentIdInOrdered(anyCollection()))
+                .thenReturn(List.of(img1));
 
         // Mock batch rating query: equipment 100 has 3 reviews with avg 4.33; equipment 200 has 0 reviews (not in summary rows)
         Object[] row1 = new Object[]{100L, 3L, 4.33};
         when(reviewRepository.findRatingSummariesByEquipmentIds(anyCollection()))
-                .thenReturn(java.util.Collections.singletonList(row1));
+                .thenReturn(Collections.singletonList(row1));
 
         List<EquipmentResponse> responses = equipmentService.searchPublicEquipment("Tractor", null, null);
 
@@ -342,6 +388,8 @@ class EquipmentServiceImplTest {
         assertEquals(100L, resp1.getId());
         assertEquals(4.3, resp1.getRating());
         assertEquals(3L, resp1.getTotalReviews());
+        assertEquals("https://cdn.example.com/1.jpg", resp1.getImageUrl());
+        assertEquals(1, resp1.getImages().size());
 
         EquipmentResponse resp2 = responses.get(1);
         assertEquals(200L, resp2.getId());
@@ -350,14 +398,26 @@ class EquipmentServiceImplTest {
 
         // Crucial verification: N+1 individual methods must NOT have been called!
         verify(reviewRepository).findRatingSummariesByEquipmentIds(anyCollection());
+        verify(equipmentImageRepository).findByEquipmentIdInOrdered(anyCollection());
         verify(reviewRepository, never()).countByEquipmentId(anyLong());
         verify(reviewRepository, never()).getAverageRatingByEquipmentId(anyLong());
     }
 
     @Test
+    @DisplayName("Should propagate database failure from rating summary query instead of silently returning zero ratings")
+    void testSearchPublicEquipmentPropagatesRatingQueryFailure() {
+        when(equipmentRepository.searchPublicEquipmentProjected(any(), any(), any()))
+                .thenReturn(List.of(mockEquipmentRow));
+        when(reviewRepository.findRatingSummariesByEquipmentIds(anyCollection()))
+                .thenThrow(new RuntimeException("Simulated DB failure"));
+
+        assertThrows(RuntimeException.class, () -> equipmentService.searchPublicEquipment(null, null, null));
+    }
+
+    @Test
     @DisplayName("Should handle empty equipment list in searchPublicEquipment without querying reviews")
     void testSearchPublicEquipmentEmptyList() {
-        when(equipmentRepository.searchPublicEquipment(any(), any(), any()))
+        when(equipmentRepository.searchPublicEquipmentProjected(any(), any(), any()))
                 .thenReturn(List.of());
 
         List<EquipmentResponse> responses = equipmentService.searchPublicEquipment("Nonexistent", null, null);
@@ -365,17 +425,17 @@ class EquipmentServiceImplTest {
         assertNotNull(responses);
         assertTrue(responses.isEmpty());
         verify(reviewRepository, never()).findRatingSummariesByEquipmentIds(anyCollection());
+        verify(equipmentImageRepository, never()).findByEquipmentIdInOrdered(anyCollection());
     }
 
     @Test
     @DisplayName("Should use batch rating summaries in getFarmerOwnEquipment without individual N+1 review queries")
     void testGetFarmerOwnEquipmentUsesBatchRatingSummaries() {
-        when(farmerRepository.existsByEmail("john@farm.com")).thenReturn(true);
-        when(equipmentRepository.findByOwnerEmail("john@farm.com")).thenReturn(List.of(mockEquipment));
+        when(equipmentRepository.findByOwnerEmailProjected("john@farm.com")).thenReturn(List.of(mockEquipmentRow));
 
         Object[] row = new Object[]{100L, 5L, 4.8};
         when(reviewRepository.findRatingSummariesByEquipmentIds(anyCollection()))
-                .thenReturn(java.util.Collections.singletonList(row));
+                .thenReturn(Collections.singletonList(row));
 
         List<EquipmentResponse> responses = equipmentService.getFarmerOwnEquipment("john@farm.com");
 
@@ -384,23 +444,26 @@ class EquipmentServiceImplTest {
         assertEquals(4.8, responses.get(0).getRating());
         assertEquals(5L, responses.get(0).getTotalReviews());
 
+        verify(farmerRepository, never()).existsByEmail(anyString());
         verify(reviewRepository).findRatingSummariesByEquipmentIds(anyCollection());
         verify(reviewRepository, never()).countByEquipmentId(anyLong());
         verify(reviewRepository, never()).getAverageRatingByEquipmentId(anyLong());
     }
 
     @Test
-    @DisplayName("Should use findByIdWithOwner in getPublicEquipmentById when available")
+    @DisplayName("Should use lean findByIdProjected and single aggregate rating query in getPublicEquipmentById")
     void testGetPublicEquipmentByIdUsesFindByIdWithOwner() {
-        when(equipmentRepository.findByIdWithOwner(100L)).thenReturn(Optional.of(mockEquipment));
-        when(reviewRepository.countByEquipmentId(100L)).thenReturn(1L);
-        when(reviewRepository.getAverageRatingByEquipmentId(100L)).thenReturn(5.0);
+        when(equipmentRepository.findByIdProjected(100L)).thenReturn(Optional.of(mockEquipmentRow));
+        when(reviewRepository.findRatingSummaryByEquipmentId(100L)).thenReturn(new RatingAggregate(1L, 5.0));
 
         EquipmentResponse response = equipmentService.getPublicEquipmentById(100L);
 
         assertNotNull(response);
         assertEquals(100L, response.getId());
         assertEquals(5.0, response.getRating());
-        verify(equipmentRepository).findByIdWithOwner(100L);
+        verify(equipmentRepository).findByIdProjected(100L);
+        verify(reviewRepository).findRatingSummaryByEquipmentId(100L);
+        verify(reviewRepository, never()).countByEquipmentId(anyLong());
+        verify(reviewRepository, never()).getAverageRatingByEquipmentId(anyLong());
     }
 }

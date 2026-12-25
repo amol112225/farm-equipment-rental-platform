@@ -1,6 +1,7 @@
 package com.agrorent.backend.service;
 
 import com.agrorent.backend.dto.BookingCreateRequest;
+import com.agrorent.backend.dto.BookingLockMetadata;
 import com.agrorent.backend.dto.BookingResponse;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -52,6 +54,7 @@ class BookingServiceImplTest {
     private Equipment requestEquipment;
     private Equipment bothEquipment;
     private Booking existingBooking;
+    private BookingLockMetadata existingLockMeta;
 
     @BeforeEach
     void setUp() {
@@ -112,6 +115,8 @@ class BookingServiceImplTest {
         existingBooking.setRateSnapshot(new BigDecimal("500.00"));
         existingBooking.setTotalPrice(new BigDecimal("2500.00"));
         existingBooking.setStatus("PENDING");
+
+        existingLockMeta = new BookingLockMetadata(instantEquipment.getId(), renter.getEmail(), owner.getEmail());
     }
 
     @Test
@@ -231,7 +236,7 @@ class BookingServiceImplTest {
     @Test
     @DisplayName("Should allow renter to cancel PENDING booking after acquiring equipment lock")
     void testCancelPendingBookingSuccess() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -241,16 +246,19 @@ class BookingServiceImplTest {
 
         assertNotNull(response);
         assertEquals("CANCELLED", existingBooking.getStatus());
-        verify(equipmentRepository).findByIdWithPessimisticLock(instantEquipment.getId());
-        verify(bookingRepository).findByIdWithPessimisticLock(100L);
+        InOrder inOrder = inOrder(equipmentRepository, bookingRepository);
+        inOrder.verify(equipmentRepository).findByIdWithPessimisticLock(instantEquipment.getId());
+        inOrder.verify(bookingRepository).findByIdWithPessimisticLock(100L);
     }
 
     @Test
     @DisplayName("Should throw UnauthorizedActionException when non-renter attempts cancellation")
     void testCancelBookingNonRenterForbidden() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
 
         assertThrows(UnauthorizedActionException.class, () -> bookingService.cancelBooking(100L, "owner@farm.com"));
+        verify(equipmentRepository, never()).findByIdWithPessimisticLock(anyLong());
+        verify(bookingRepository, never()).findByIdWithPessimisticLock(anyLong());
     }
 
     @Test
@@ -258,7 +266,7 @@ class BookingServiceImplTest {
     void testCancelApprovedBookingAfterStartFails() {
         existingBooking.setStatus("APPROVED");
         existingBooking.setStartDateTime(LocalDateTime.now().minusHours(1)); // Started 1 hr ago
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -276,14 +284,15 @@ class BookingServiceImplTest {
         cancelledBooking.setRenter(renter);
         cancelledBooking.setStatus("CANCELLED");
 
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(cancelledBooking));
 
         assertThrows(IllegalStateException.class, () -> bookingService.approveBooking(100L, "owner@farm.com"));
-        verify(equipmentRepository).findByIdWithPessimisticLock(instantEquipment.getId());
-        verify(bookingRepository).findByIdWithPessimisticLock(100L);
+        InOrder inOrder = inOrder(equipmentRepository, bookingRepository);
+        inOrder.verify(equipmentRepository).findByIdWithPessimisticLock(instantEquipment.getId());
+        inOrder.verify(bookingRepository).findByIdWithPessimisticLock(100L);
     }
 
     @Test
@@ -342,7 +351,7 @@ class BookingServiceImplTest {
     @Test
     @DisplayName("Should allow owner to approve a pending booking when no conflicting approved booking exists")
     void testApprovePendingBookingSuccess() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -355,6 +364,9 @@ class BookingServiceImplTest {
 
         assertNotNull(response);
         assertEquals("APPROVED", response.getStatus());
+        InOrder inOrder = inOrder(equipmentRepository, bookingRepository);
+        inOrder.verify(equipmentRepository).findByIdWithPessimisticLock(instantEquipment.getId());
+        inOrder.verify(bookingRepository).findByIdWithPessimisticLock(100L);
         verify(bookingRepository).findConflictingBookingsExcludingSelf(
                 eq(instantEquipment.getId()), eq(100L), any(), any(), eq(List.of("APPROVED")));
     }
@@ -362,7 +374,7 @@ class BookingServiceImplTest {
     @Test
     @DisplayName("Should exclude the booking being approved itself during conflict check")
     void testApproveBookingExcludesSelfFromConflictCheck() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -385,7 +397,7 @@ class BookingServiceImplTest {
         approvedConflict.setId(200L);
         approvedConflict.setStatus("APPROVED");
 
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -406,7 +418,7 @@ class BookingServiceImplTest {
         pendingOther.setOwner(owner);
         pendingOther.setStatus("PENDING");
 
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -426,17 +438,19 @@ class BookingServiceImplTest {
     @Test
     @DisplayName("Should throw UnauthorizedActionException when non-owner attempts approve, reject, or complete")
     void testNonOwnerOperationsForbidden() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
 
         assertThrows(UnauthorizedActionException.class, () -> bookingService.approveBooking(100L, "stranger@farm.com"));
         assertThrows(UnauthorizedActionException.class, () -> bookingService.rejectBooking(100L, "stranger@farm.com"));
         assertThrows(UnauthorizedActionException.class, () -> bookingService.completeBooking(100L, "stranger@farm.com"));
+        verify(equipmentRepository, never()).findByIdWithPessimisticLock(anyLong());
+        verify(bookingRepository, never()).findByIdWithPessimisticLock(anyLong());
     }
 
     @Test
     @DisplayName("Should allow owner to reject a pending booking")
     void testRejectPendingBookingSuccess() {
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -452,7 +466,7 @@ class BookingServiceImplTest {
     @DisplayName("Should allow owner to complete an approved booking")
     void testCompleteApprovedBookingSuccess() {
         existingBooking.setStatus("APPROVED");
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));
@@ -469,7 +483,7 @@ class BookingServiceImplTest {
     void testInvalidStatusTransitionsRejected() {
         // 1. Cannot approve an already APPROVED booking
         existingBooking.setStatus("APPROVED");
-        when(bookingRepository.findById(100L)).thenReturn(Optional.of(existingBooking));
+        when(bookingRepository.findLockMetadataById(100L)).thenReturn(Optional.of(existingLockMeta));
         when(equipmentRepository.findByIdWithPessimisticLock(instantEquipment.getId()))
                 .thenReturn(Optional.of(instantEquipment));
         when(bookingRepository.findByIdWithPessimisticLock(100L)).thenReturn(Optional.of(existingBooking));

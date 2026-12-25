@@ -1,10 +1,14 @@
 package com.agrorent.backend.service;
 
+import com.agrorent.backend.dto.EquipmentBasicInfo;
 import com.agrorent.backend.dto.EquipmentRatingSummary;
+import com.agrorent.backend.dto.FarmerBasicInfo;
 import com.agrorent.backend.dto.OwnerRatingSummary;
+import com.agrorent.backend.dto.RatingAggregate;
 import com.agrorent.backend.dto.ReviewCreateRequest;
 import com.agrorent.backend.dto.ReviewEligibilityResponse;
 import com.agrorent.backend.dto.ReviewResponse;
+import com.agrorent.backend.dto.ReviewSummaryRow;
 import com.agrorent.backend.exception.DuplicateResourceException;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
@@ -179,15 +183,16 @@ class ReviewServiceImplTest {
         // Equipment A and B belong to the same owner
         assertEquals(equipmentA.getOwner().getId(), equipmentB.getOwner().getId());
 
-        when(equipmentRepository.findById(101L)).thenReturn(Optional.of(equipmentA));
-        when(equipmentRepository.findById(102L)).thenReturn(Optional.of(equipmentB));
+        when(equipmentRepository.findBasicInfoById(101L))
+                .thenReturn(Optional.of(new EquipmentBasicInfo(101L, "Equipment A - Mahindra Tractor", 20L, "Suresh Gowda")));
+        when(equipmentRepository.findBasicInfoById(102L))
+                .thenReturn(Optional.of(new EquipmentBasicInfo(102L, "Equipment B - Rotavator", 20L, "Suresh Gowda")));
 
         // Equipment A has 1 review with 5.0 rating
-        when(reviewRepository.countByEquipmentId(101L)).thenReturn(1L);
-        when(reviewRepository.getAverageRatingByEquipmentId(101L)).thenReturn(5.0);
+        when(reviewRepository.findRatingSummaryByEquipmentId(101L)).thenReturn(new RatingAggregate(1L, 5.0));
 
-        // Equipment B has 0 reviews
-        when(reviewRepository.countByEquipmentId(102L)).thenReturn(0L);
+        // Equipment B has 0 reviews (NULL average)
+        when(reviewRepository.findRatingSummaryByEquipmentId(102L)).thenReturn(new RatingAggregate(0L, null));
 
         EquipmentRatingSummary summaryA = reviewService.getEquipmentRatingSummary(101L);
         EquipmentRatingSummary summaryB = reviewService.getEquipmentRatingSummary(102L);
@@ -206,56 +211,88 @@ class ReviewServiceImplTest {
         assertEquals(0.0, summaryB.getAverageRating());
         assertEquals(0L, summaryB.getTotalReviews());
 
-        verify(reviewRepository).countByEquipmentId(101L);
-        verify(reviewRepository).countByEquipmentId(102L);
+        verify(reviewRepository).findRatingSummaryByEquipmentId(101L);
+        verify(reviewRepository).findRatingSummaryByEquipmentId(102L);
+        verify(reviewRepository, never()).countByEquipmentId(anyLong());
+        verify(reviewRepository, never()).getAverageRatingByEquipmentId(anyLong());
         verify(reviewRepository, never()).countByOwnerId(anyLong());
     }
 
     @Test
     @DisplayName("Requirements 5 & 6: Equipment A review list contains feedback; Equipment B review list does NOT")
     void testEquipmentReviewListIsolationBetweenEquipmentOfSameOwner() {
-        Review reviewForA = new Review(completedBookingA, equipmentA, renter, owner, 5, "Mahindra worked great!");
-        reviewForA.setId(1L);
-        reviewForA.setCreatedAt(LocalDateTime.now());
+        ReviewSummaryRow reviewRowForA = new ReviewSummaryRow(
+                1L, 500L, 101L, "Equipment A - Mahindra Tractor",
+                10L, "Ramesh Kumar", "Mysuru", "Karnataka",
+                20L, "Suresh Gowda", 5, "Mahindra worked great!", LocalDateTime.now()
+        );
 
-        when(equipmentRepository.existsById(101L)).thenReturn(true);
         when(equipmentRepository.existsById(102L)).thenReturn(true);
 
-        when(reviewRepository.findByEquipmentIdOrderByCreatedAtDesc(101L)).thenReturn(List.of(reviewForA));
-        when(reviewRepository.findByEquipmentIdOrderByCreatedAtDesc(102L)).thenReturn(Collections.emptyList());
+        when(reviewRepository.findProjectedByEquipmentIdOrderByCreatedAtDesc(101L)).thenReturn(List.of(reviewRowForA));
+        when(reviewRepository.findProjectedByEquipmentIdOrderByCreatedAtDesc(102L)).thenReturn(Collections.emptyList());
 
         List<ReviewResponse> listA = reviewService.getReviewsByEquipment(101L);
         List<ReviewResponse> listB = reviewService.getReviewsByEquipment(102L);
 
-        // Equipment A review list has the review and feedback
+        // Equipment A review list has the review and feedback (and skipped existsById!)
         assertEquals(1, listA.size());
         assertEquals("Mahindra worked great!", listA.get(0).getFeedback());
         assertEquals(101L, listA.get(0).getEquipmentId());
+        assertEquals("Mysuru, Karnataka", listA.get(0).getReviewerLocation());
+        verify(equipmentRepository, never()).existsById(101L);
 
-        // Equipment B review list is empty and does NOT contain Equipment A's feedback
+        // Equipment B review list is empty and verified equipment exists
         assertTrue(listB.isEmpty());
+        verify(equipmentRepository).existsById(102L);
 
-        verify(reviewRepository).findByEquipmentIdOrderByCreatedAtDesc(101L);
-        verify(reviewRepository).findByEquipmentIdOrderByCreatedAtDesc(102L);
+        verify(reviewRepository).findProjectedByEquipmentIdOrderByCreatedAtDesc(101L);
+        verify(reviewRepository).findProjectedByEquipmentIdOrderByCreatedAtDesc(102L);
+    }
+
+    @Test
+    @DisplayName("Missing equipment throws 404 when no reviews exist")
+    void testMissingEquipmentThrows404OnReviewsAndSummary() {
+        when(reviewRepository.findProjectedByEquipmentIdOrderByCreatedAtDesc(999L)).thenReturn(Collections.emptyList());
+        when(equipmentRepository.existsById(999L)).thenReturn(false);
+        assertThrows(ResourceNotFoundException.class, () -> reviewService.getReviewsByEquipment(999L));
+
+        when(equipmentRepository.findBasicInfoById(999L)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> reviewService.getEquipmentRatingSummary(999L));
+    }
+
+    @Test
+    @DisplayName("Missing owner throws 404 when no reviews exist")
+    void testMissingOwnerThrows404OnReviewsAndSummary() {
+        when(reviewRepository.findProjectedByOwnerIdOrderByCreatedAtDesc(999L)).thenReturn(Collections.emptyList());
+        when(farmerRepository.existsById(999L)).thenReturn(false);
+        assertThrows(ResourceNotFoundException.class, () -> reviewService.getReviewsByOwner(999L));
+
+        when(farmerRepository.findBasicById(999L)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> reviewService.getOwnerRatingSummary(999L));
     }
 
     @Test
     @DisplayName("Requirement 7: Owner-wide review list includes reviews for both items without misattributing")
     void testOwnerWideReviewsIncludesBothWithoutMisattributing() {
-        Review reviewForA = new Review(completedBookingA, equipmentA, renter, owner, 5, "Mahindra worked great!");
-        reviewForA.setId(1L);
-        reviewForA.setCreatedAt(LocalDateTime.now());
+        ReviewSummaryRow reviewRowForA = new ReviewSummaryRow(
+                1L, 500L, 101L, "Equipment A - Mahindra Tractor",
+                10L, "Ramesh Kumar", "Mysuru", "Karnataka",
+                20L, "Suresh Gowda", 5, "Mahindra worked great!", LocalDateTime.now()
+        );
 
-        Review reviewForB = new Review(completedBookingB, equipmentB, renter, owner, 4, "Rotavator was sharp.");
-        reviewForB.setId(2L);
-        reviewForB.setCreatedAt(LocalDateTime.now().minusHours(1));
+        ReviewSummaryRow reviewRowForB = new ReviewSummaryRow(
+                2L, 505L, 102L, "Equipment B - Rotavator",
+                10L, "Ramesh Kumar", "Mysuru", "Karnataka",
+                20L, "Suresh Gowda", 4, "Rotavator was sharp.", LocalDateTime.now().minusHours(1)
+        );
 
-        when(farmerRepository.existsById(20L)).thenReturn(true);
-        when(reviewRepository.findByOwnerIdOrderByCreatedAtDesc(20L)).thenReturn(List.of(reviewForA, reviewForB));
+        when(reviewRepository.findProjectedByOwnerIdOrderByCreatedAtDesc(20L)).thenReturn(List.of(reviewRowForA, reviewRowForB));
 
         List<ReviewResponse> ownerReviews = reviewService.getReviewsByOwner(20L);
 
         assertEquals(2, ownerReviews.size());
+        verify(farmerRepository, never()).existsById(20L);
 
         // First review is clearly for Equipment A
         assertEquals(101L, ownerReviews.get(0).getEquipmentId());
@@ -373,11 +410,10 @@ class ReviewServiceImplTest {
     }
 
     @Test
-    @DisplayName("Owner rating summary still works accurately across owner's entire equipment fleet")
+    @DisplayName("Owner rating summary still works accurately across owner's entire equipment fleet using single aggregate query")
     void testOwnerRatingAverageAndCountCalculatedCorrectly() {
-        when(farmerRepository.findById(20L)).thenReturn(Optional.of(owner));
-        when(reviewRepository.countByOwnerId(20L)).thenReturn(2L);
-        when(reviewRepository.getAverageRatingByOwnerId(20L)).thenReturn(4.5);
+        when(farmerRepository.findBasicById(20L)).thenReturn(Optional.of(new FarmerBasicInfo(20L, "Suresh Gowda")));
+        when(reviewRepository.findRatingSummaryByOwnerId(20L)).thenReturn(new RatingAggregate(2L, 4.5));
 
         OwnerRatingSummary summary = reviewService.getOwnerRatingSummary(20L);
 
@@ -386,6 +422,9 @@ class ReviewServiceImplTest {
         assertEquals("Suresh Gowda", summary.getOwnerName());
         assertEquals(2L, summary.getTotalReviews());
         assertEquals(4.5, summary.getAverageRating());
+        verify(reviewRepository).findRatingSummaryByOwnerId(20L);
+        verify(reviewRepository, never()).countByOwnerId(anyLong());
+        verify(reviewRepository, never()).getAverageRatingByOwnerId(anyLong());
     }
 
     @Test

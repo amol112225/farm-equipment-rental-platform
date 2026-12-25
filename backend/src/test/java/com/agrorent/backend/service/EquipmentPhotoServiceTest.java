@@ -2,6 +2,7 @@ package com.agrorent.backend.service;
 
 import com.agrorent.backend.dto.EquipmentCreateRequest;
 import com.agrorent.backend.dto.EquipmentResponse;
+import com.agrorent.backend.dto.EquipmentSummaryRow;
 import com.agrorent.backend.dto.EquipmentUpdateRequest;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
@@ -309,10 +310,17 @@ class EquipmentPhotoServiceTest {
     @Test
     @DisplayName("Should handle legacy equipment without photos gracefully")
     void testLegacyEquipmentWithoutPhotos() {
-        testEquipment.setImages(new ArrayList<>());
-        testEquipment.setImageUrl(null);
+        EquipmentSummaryRow row = new EquipmentSummaryRow(
+                testEquipment.getId(), testEquipment.getName(), testEquipment.getCategory(),
+                testEquipment.getDescription(), testEquipment.getPrice(), testEquipment.getPriceUnit(),
+                testEquipment.getBookingType(), testEquipment.getLocation(), null,
+                testEquipment.getIsAvailable(), ownerFarmer.getId(), ownerFarmer.getFullName(),
+                testEquipment.getCreatedAt(), testEquipment.getUpdatedAt()
+        );
 
-        when(equipmentRepository.findById(101L)).thenReturn(Optional.of(testEquipment));
+        when(equipmentRepository.findByIdProjected(101L)).thenReturn(Optional.of(row));
+        when(equipmentImageRepository.findByEquipmentIdOrderByDisplayOrderAscIdAsc(101L))
+                .thenReturn(new ArrayList<>());
 
         EquipmentResponse response = equipmentService.getPublicEquipmentById(101L);
 
@@ -467,9 +475,17 @@ class EquipmentPhotoServiceTest {
         img2.setIsPrimary(false);
         testEquipment.addImage(img2);
 
-        testEquipment.setImageUrl(null);
+        EquipmentSummaryRow row = new EquipmentSummaryRow(
+                testEquipment.getId(), testEquipment.getName(), testEquipment.getCategory(),
+                testEquipment.getDescription(), testEquipment.getPrice(), testEquipment.getPriceUnit(),
+                testEquipment.getBookingType(), testEquipment.getLocation(), null,
+                testEquipment.getIsAvailable(), ownerFarmer.getId(), ownerFarmer.getFullName(),
+                testEquipment.getCreatedAt(), testEquipment.getUpdatedAt()
+        );
 
-        when(equipmentRepository.findById(101L)).thenReturn(Optional.of(testEquipment));
+        when(equipmentRepository.findByIdProjected(101L)).thenReturn(Optional.of(row));
+        when(equipmentImageRepository.findByEquipmentIdOrderByDisplayOrderAscIdAsc(101L))
+                .thenReturn(List.of(img1, img2));
 
         EquipmentResponse response = equipmentService.getPublicEquipmentById(101L);
 

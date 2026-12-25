@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { fetchMyBookings, cancelBooking } from '../../../services/bookingService';
@@ -18,6 +18,8 @@ const DEFAULT_FALLBACK_IMAGE =
 const MyBookingsModal = ({ isOpen, onClose }) => {
   const { token, isAuthenticated } = useAuth();
   const { t, formatCurrency, formatDateTime, getBookingStatusLabel, getCategoryLabel } = useLanguage();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [bookings, setBookings] = useState([]);
   const [reviewedBookingIds, setReviewedBookingIds] = useState([]);
@@ -48,16 +50,16 @@ const MyBookingsModal = ({ isOpen, onClose }) => {
         setReviewedBookingIds(reviewedRes.value.data || []);
       }
     } catch (err) {
-      setGeneralError(err.message || t('common.serverError'));
+      setGeneralError(err.message || tRef.current('common.serverError'));
     } finally {
       setIsLoading(false);
     }
-  }, [token, t]);
+  }, [token]);
 
   useEffect(() => {
     if (isOpen) {
       if (!isAuthenticated || !token) {
-        setGeneralError(t('renterDashboard.authDesc'));
+        setGeneralError(tRef.current('renterDashboard.authDesc'));
         setIsLoading(false);
       } else {
         loadBookings();
@@ -66,7 +68,7 @@ const MyBookingsModal = ({ isOpen, onClose }) => {
       setCancellingId(null);
       setConfirmCancelId(null);
     }
-  }, [isOpen, isAuthenticated, token, loadBookings, t]);
+  }, [isOpen, isAuthenticated, token, loadBookings]);
 
   const handleCancelBooking = async (bookingId) => {
     setCancellingId(bookingId);
@@ -199,6 +201,8 @@ const MyBookingsModal = ({ isOpen, onClose }) => {
                         <img
                           src={resolveImageUrl(booking.imageUrl) || DEFAULT_FALLBACK_IMAGE}
                           alt={booking.equipmentName}
+                          loading="lazy"
+                          decoding="async"
                           className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                           onError={(e) => {
                             e.currentTarget.src = DEFAULT_FALLBACK_IMAGE;

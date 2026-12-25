@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Navbar from '../components/layout/Navbar';
 import AddEquipmentModal from '../features/equipment/components/AddEquipmentModal';
-import MyBookingsModal from '../features/booking/components/MyBookingsModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -42,8 +41,9 @@ const CATEGORIES = [
  * Dedicated Owner Dashboard Page Component
  * Allows authenticated equipment owners to manage listed machinery and handle incoming rental requests.
  */
-const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
+const OwnerDashboard = ({ isActive = true, onNavigateToHome, onNavigateToMyBookings }) => {
   const { token, isAuthenticated, currentFarmer } = useAuth();
+  const needsReviewRefreshOnActivateRef = useRef(false);
   const {
     t,
     formatDateTime,
@@ -67,7 +67,6 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isMyBookingsOpen, setIsMyBookingsOpen] = useState(false);
 
   // Equipment Data state
   const [myEquipment, setMyEquipment] = useState([]);
@@ -183,15 +182,25 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
 
   useEffect(() => {
     const handleReviewSubmitted = () => {
-      if (currentFarmer?.id) {
+      if (!currentFarmer?.id) return;
+      if (isActive) {
         loadReviews();
+      } else {
+        needsReviewRefreshOnActivateRef.current = true;
       }
     };
     window.addEventListener('agrorent:review-submitted', handleReviewSubmitted);
     return () => {
       window.removeEventListener('agrorent:review-submitted', handleReviewSubmitted);
     };
-  }, [currentFarmer?.id, loadReviews]);
+  }, [isActive, currentFarmer?.id, loadReviews]);
+
+  useEffect(() => {
+    if (isActive && needsReviewRefreshOnActivateRef.current && currentFarmer?.id) {
+      needsReviewRefreshOnActivateRef.current = false;
+      loadReviews();
+    }
+  }, [isActive, currentFarmer?.id, loadReviews]);
 
   // Derived Lists for Dashboard Sections
   const totalEquipmentCount = myEquipment.length;
@@ -949,6 +958,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                                 <img
                                   src={photoUrl}
                                   alt={`Equipment photo ${idx + 1}`}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover"
                                   onError={(e) => {
                                     e.currentTarget.style.display = 'none';
@@ -1088,6 +1099,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                                   <img
                                     src={resolveImageUrl(item.imageUrl)}
                                     alt={item.name}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover"
                                     onError={(e) => {
                                       e.currentTarget.style.display = 'none';
@@ -1216,6 +1229,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                           <img
                             src={resolveImageUrl(booking.imageUrl) || DEFAULT_FALLBACK_IMAGE}
                             alt={booking.equipmentName}
+                            loading="lazy"
+                            decoding="async"
                             className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                             onError={(e) => { e.currentTarget.src = DEFAULT_FALLBACK_IMAGE; }}
                           />
@@ -1304,6 +1319,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                           <img
                             src={resolveImageUrl(booking.imageUrl) || DEFAULT_FALLBACK_IMAGE}
                             alt={booking.equipmentName}
+                            loading="lazy"
+                            decoding="async"
                             className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                             onError={(e) => { e.currentTarget.src = DEFAULT_FALLBACK_IMAGE; }}
                           />
@@ -1405,6 +1422,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                             <img
                               src={resolveImageUrl(booking.imageUrl)}
                               alt={booking.equipmentName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                             />
                             <div className="space-y-1">
@@ -1571,6 +1590,8 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
                             <img
                               src={resolveImageUrl(b.imageUrl)}
                               alt={b.equipmentName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
                             />
                             <div>
@@ -1719,11 +1740,6 @@ const OwnerDashboard = ({ onNavigateToHome, onNavigateToMyBookings }) => {
           setSuccessMessage(msg || t('equipment.createSuccess', { name: '' }));
           loadEquipment();
         }}
-      />
-
-      <MyBookingsModal
-        isOpen={isMyBookingsOpen}
-        onClose={() => setIsMyBookingsOpen(false)}
       />
 
       {/* Footer */}

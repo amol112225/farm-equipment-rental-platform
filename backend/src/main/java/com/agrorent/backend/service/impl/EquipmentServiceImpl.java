@@ -3,7 +3,9 @@ package com.agrorent.backend.service.impl;
 import com.agrorent.backend.dto.EquipmentCreateRequest;
 import com.agrorent.backend.dto.EquipmentImageResponse;
 import com.agrorent.backend.dto.EquipmentResponse;
+import com.agrorent.backend.dto.EquipmentSummaryRow;
 import com.agrorent.backend.dto.EquipmentUpdateRequest;
+import com.agrorent.backend.dto.RatingAggregate;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
 import com.agrorent.backend.model.Equipment;
@@ -16,6 +18,8 @@ import com.agrorent.backend.repository.ReviewRepository;
 import com.agrorent.backend.service.EquipmentService;
 import com.agrorent.backend.service.FileValidationService;
 import com.agrorent.backend.service.ImageStorageService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +40,8 @@ import java.util.stream.Collectors;
  */
 @Service
 public class EquipmentServiceImpl implements EquipmentService {
+
+    private static final Logger log = LoggerFactory.getLogger(EquipmentServiceImpl.class);
 
     private final EquipmentRepository equipmentRepository;
     private final FarmerRepository farmerRepository;
@@ -76,36 +82,67 @@ public class EquipmentServiceImpl implements EquipmentService {
         String trimmedCategory = category != null ? category.trim() : null;
         String trimmedLocation = location != null ? location.trim() : null;
 
-        List<Equipment> equipmentList = equipmentRepository.searchPublicEquipment(trimmedKeyword, trimmedCategory, trimmedLocation);
-        Map<Long, RatingData> ratingMap = fetchRatingSummaries(equipmentList);
-        return equipmentList.stream().map(e -> mapToResponse(e, ratingMap)).collect(Collectors.toList());
+        List<EquipmentSummaryRow> rows = equipmentRepository.searchPublicEquipmentProjected(trimmedKeyword, trimmedCategory, trimmedLocation);
+        if (rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Long> equipmentIds = rows.stream()
+                .map(EquipmentSummaryRow::id)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        Map<Long, RatingData> ratingMap = fetchRatingSummariesByIds(equipmentIds);
+        Map<Long, List<EquipmentImage>> imagesMap = fetchImagesByEquipmentIds(equipmentIds);
+
+        return rows.stream()
+                .map(row -> mapSummaryRowToResponse(row, imagesMap.get(row.id()), ratingMap))
+                .collect(Collectors.toList());
     }
 
     @Override
     @Transactional(readOnly = true)
     public EquipmentResponse getPublicEquipmentById(Long id) {
-        Equipment equipment = equipmentRepository.findByIdWithOwner(id)
-                .or(() -> equipmentRepository.findById(id))
+        EquipmentSummaryRow row = equipmentRepository.findByIdProjected(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Equipment listing not found with ID: " + id));
 
-        if (!Boolean.TRUE.equals(equipment.getIsAvailable())) {
+        if (!Boolean.TRUE.equals(row.isAvailable())) {
             throw new ResourceNotFoundException("Equipment listing is currently unavailable or not found.");
         }
 
-        return mapToResponse(equipment);
+        List<EquipmentImage> images = equipmentImageRepository != null
+                ? equipmentImageRepository.findByEquipmentIdOrderByDisplayOrderAscIdAsc(id)
+                : Collections.emptyList();
+
+        return mapSummaryRowToResponse(row, images, null);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<EquipmentResponse> getFarmerOwnEquipment(String farmerEmail) {
         String normalizedEmail = farmerEmail != null ? farmerEmail.trim().toLowerCase() : "";
-        if (!farmerRepository.existsByEmail(normalizedEmail)) {
-            throw new ResourceNotFoundException("Farmer profile not found.");
+        List<EquipmentSummaryRow> rows = equipmentRepository.findByOwnerEmailProjected(normalizedEmail);
+
+        if (rows.isEmpty()) {
+            // Only query farmers when no equipment rows exist to distinguish a missing farmer (404)
+            // from an existing farmer with zero listings.
+            if (!farmerRepository.existsByEmail(normalizedEmail)) {
+                throw new ResourceNotFoundException("Farmer profile not found.");
+            }
+            return Collections.emptyList();
         }
 
-        List<Equipment> ownEquipment = equipmentRepository.findByOwnerEmail(normalizedEmail);
-        Map<Long, RatingData> ratingMap = fetchRatingSummaries(ownEquipment);
-        return ownEquipment.stream().map(e -> mapToResponse(e, ratingMap)).collect(Collectors.toList());
+        List<Long> equipmentIds = rows.stream()
+                .map(EquipmentSummaryRow::id)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        Map<Long, RatingData> ratingMap = fetchRatingSummariesByIds(equipmentIds);
+        Map<Long, List<EquipmentImage>> imagesMap = fetchImagesByEquipmentIds(equipmentIds);
+
+        return rows.stream()
+                .map(row -> mapSummaryRowToResponse(row, imagesMap.get(row.id()), ratingMap))
+                .collect(Collectors.toList());
     }
 
     private void validateImageUrl(String imageUrl) {
@@ -164,7 +201,7 @@ public class EquipmentServiceImpl implements EquipmentService {
         }
 
         Equipment savedEquipment = equipmentRepository.save(equipment);
-        return mapToResponse(savedEquipment);
+        return mapToResponse(savedEquipment, Collections.emptyMap());
     }
 
     @Override
@@ -231,7 +268,7 @@ public class EquipmentServiceImpl implements EquipmentService {
         }
 
         Equipment savedEquipment = equipmentRepository.save(equipment);
-        return mapToResponse(savedEquipment);
+        return mapToResponse(savedEquipment, Collections.emptyMap());
     }
 
     @Override
@@ -523,15 +560,25 @@ public class EquipmentServiceImpl implements EquipmentService {
         }
     }
 
-    private Map<Long, RatingData> fetchRatingSummaries(List<Equipment> equipmentList) {
-        if (reviewRepository == null || equipmentList == null || equipmentList.isEmpty()) {
+    private Map<Long, List<EquipmentImage>> fetchImagesByEquipmentIds(List<Long> equipmentIds) {
+        if (equipmentImageRepository == null || equipmentIds == null || equipmentIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<Long> equipmentIds = equipmentList.stream()
-                .map(Equipment::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-        if (equipmentIds.isEmpty()) {
+        List<EquipmentImage> allImages = equipmentImageRepository.findByEquipmentIdInOrdered(equipmentIds);
+        if (allImages == null || allImages.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, List<EquipmentImage>> grouped = new HashMap<>();
+        for (EquipmentImage img : allImages) {
+            if (img.getEquipment() != null && img.getEquipment().getId() != null) {
+                grouped.computeIfAbsent(img.getEquipment().getId(), k -> new ArrayList<>()).add(img);
+            }
+        }
+        return grouped;
+    }
+
+    private Map<Long, RatingData> fetchRatingSummariesByIds(List<Long> equipmentIds) {
+        if (reviewRepository == null || equipmentIds == null || equipmentIds.isEmpty()) {
             return Collections.emptyMap();
         }
 
@@ -549,10 +596,84 @@ public class EquipmentServiceImpl implements EquipmentService {
                 }
             }
             return map;
-        } catch (Exception ex) {
-            // Fallback gracefully to individual lookup if aggregate query fails
-            return Collections.emptyMap();
+        } catch (RuntimeException ex) {
+            log.error("Failed to fetch batch rating summaries for {} equipment item(s)", equipmentIds.size(), ex);
+            throw ex;
         }
+    }
+
+    private RatingData resolveSingleEquipmentRating(Long equipmentId, Map<Long, RatingData> batchRatingMap) {
+        if (batchRatingMap != null) {
+            return batchRatingMap.getOrDefault(equipmentId, new RatingData(0L, null));
+        }
+        if (reviewRepository != null && equipmentId != null) {
+            RatingAggregate agg = reviewRepository.findRatingSummaryByEquipmentId(equipmentId);
+            if (agg != null) {
+                return new RatingData(agg.safeCount(), agg.averageRating());
+            }
+        }
+        return new RatingData(0L, null);
+    }
+
+    private EquipmentResponse mapSummaryRowToResponse(EquipmentSummaryRow row,
+                                                      List<EquipmentImage> images,
+                                                      Map<Long, RatingData> batchRatingMap) {
+        RatingData ratingData = resolveSingleEquipmentRating(row.id(), batchRatingMap);
+        double avgRating = ratingData.avgRating != null && ratingData.count > 0
+                ? Math.round(ratingData.avgRating * 10.0) / 10.0
+                : 0.0;
+
+        List<EquipmentImageResponse> imageResponses = new ArrayList<>();
+        String primaryImageUrl = row.imageUrl();
+
+        if (images != null && !images.isEmpty()) {
+            EquipmentImage primaryImg = images.stream()
+                    .filter(img -> Boolean.TRUE.equals(img.getIsPrimary()))
+                    .findFirst()
+                    .orElse(images.get(0));
+
+            primaryImageUrl = primaryImg.getImageUrl();
+
+            for (EquipmentImage img : images) {
+                boolean isPrimary = img.getId() != null ? img.getId().equals(primaryImg.getId()) : (img == primaryImg);
+                imageResponses.add(new EquipmentImageResponse(
+                        img.getId(),
+                        img.getImageUrl(),
+                        isPrimary,
+                        img.getDisplayOrder(),
+                        img.getCreatedAt()
+                ));
+            }
+        } else if (primaryImageUrl != null && !primaryImageUrl.isBlank()) {
+            // Graceful fallback for legacy records that only have image_url
+            imageResponses.add(new EquipmentImageResponse(
+                    null,
+                    primaryImageUrl,
+                    true,
+                    0,
+                    row.createdAt()
+            ));
+        }
+
+        return new EquipmentResponse(
+                row.id(),
+                row.name(),
+                row.category(),
+                row.description(),
+                row.price(),
+                row.priceUnit(),
+                row.bookingType(),
+                row.location(),
+                primaryImageUrl,
+                imageResponses,
+                row.isAvailable(),
+                row.ownerId(),
+                row.ownerName(),
+                avgRating,
+                ratingData.count,
+                row.createdAt(),
+                row.updatedAt()
+        );
     }
 
     private EquipmentResponse mapToResponse(Equipment equipment) {
@@ -560,27 +681,11 @@ public class EquipmentServiceImpl implements EquipmentService {
     }
 
     private EquipmentResponse mapToResponse(Equipment equipment, Map<Long, RatingData> batchRatingMap) {
-        Double avgRating = 0.0;
-        long totalReviews = 0L;
-
-        if (batchRatingMap != null) {
-            RatingData data = batchRatingMap.get(equipment.getId());
-            if (data != null) {
-                totalReviews = data.count;
-                if (data.avgRating != null) {
-                    avgRating = Math.round(data.avgRating * 10.0) / 10.0;
-                }
-            }
-        } else if (reviewRepository != null && equipment.getId() != null) {
-            Long equipmentId = equipment.getId();
-            totalReviews = reviewRepository.countByEquipmentId(equipmentId);
-            if (totalReviews > 0) {
-                Double rawAvg = reviewRepository.getAverageRatingByEquipmentId(equipmentId);
-                if (rawAvg != null) {
-                    avgRating = Math.round(rawAvg * 10.0) / 10.0;
-                }
-            }
-        }
+        RatingData ratingData = resolveSingleEquipmentRating(equipment.getId(), batchRatingMap);
+        double avgRating = ratingData.avgRating != null && ratingData.count > 0
+                ? Math.round(ratingData.avgRating * 10.0) / 10.0
+                : 0.0;
+        long totalReviews = ratingData.count;
 
         List<EquipmentImageResponse> imageResponses = new ArrayList<>();
         String primaryImageUrl = equipment.getImageUrl();

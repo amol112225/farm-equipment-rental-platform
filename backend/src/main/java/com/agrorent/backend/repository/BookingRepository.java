@@ -1,5 +1,6 @@
 package com.agrorent.backend.repository;
 
+import com.agrorent.backend.dto.BookingLockMetadata;
 import com.agrorent.backend.model.Booking;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -17,6 +18,10 @@ import java.util.Optional;
  */
 @Repository
 public interface BookingRepository extends JpaRepository<Booking, Long> {
+
+    @Query("SELECT new com.agrorent.backend.dto.BookingLockMetadata(b.equipment.id, r.email, o.email) " +
+           "FROM Booking b JOIN b.renter r JOIN b.owner o WHERE b.id = :id")
+    Optional<BookingLockMetadata> findLockMetadataById(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM Booking b WHERE b.id = :id")

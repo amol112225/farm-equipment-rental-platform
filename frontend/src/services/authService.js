@@ -4,6 +4,12 @@
  */
 
 import { API_BASE_URL, handleResponse } from './api';
+import {
+  CACHE_TTL,
+  fingerprintToken,
+  getCachedOrFetch,
+  setCacheEntry,
+} from './apiCache';
 
 /**
  * Register a new Farmer account.
@@ -41,17 +47,43 @@ export async function loginFarmer(credentials) {
 
 /**
  * Fetch authenticated Farmer profile using JWT Bearer Token.
+ * Cached briefly under a non-reversible token fingerprint (raw JWT is never stored).
+ * Failed/401 responses are never cached.
  * @param {string} token Bearer JWT Token
+ * @param {Object} [options]
+ * @param {boolean} [options.forceRefresh=false]
  * @returns {Promise<Object>} ApiResponse<FarmerResponse>
  */
-export async function getCurrentFarmer(token) {
-  const response = await fetch(`${API_BASE_URL}/farmers/me`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`,
-    },
-  });
+export async function getCurrentFarmer(token, options = {}) {
+  const key = `auth:me:${fingerprintToken(token)}`;
+  return getCachedOrFetch(
+    key,
+    async () => {
+      const response = await fetch(`${API_BASE_URL}/farmers/me`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+      });
 
-  return handleResponse(response);
+      return handleResponse(response);
+    },
+    {
+      ttlMs: CACHE_TTL.PROFILE,
+      scope: 'auth',
+      forceRefresh: Boolean(options?.forceRefresh),
+    }
+  );
+}
+
+/**
+ * Seed the profile cache immediately after login to avoid an immediate redundant /farmers/me fetch.
+ * @param {string} token
+ * @param {Object} farmerProfile
+ */
+export function seedCurrentFarmerCache(token, farmerProfile) {
+  if (!token || !farmerProfile) return;
+  const key = `auth:me:${fingerprintToken(token)}`;
+  setCacheEntry(key, { success: true, data: farmerProfile }, { ttlMs: CACHE_TTL.PROFILE, scope: 'auth' });
 }

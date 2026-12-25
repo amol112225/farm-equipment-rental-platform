@@ -262,6 +262,8 @@ const BookingModal = ({ equipment, initialShowReviews = false, onClose, onConfir
                 <img
                   src={resolveImageUrl(photoUrl)}
                   alt={`Thumbnail ${idx + 1}`}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover"
                 />
               </button>

@@ -22,7 +22,7 @@ class PreflightCorsSecurityTest {
     @Test
     @DisplayName("Simulate preflight OPTIONS /api/equipment through CorsFilter")
     void testPreflightThroughCorsFilter() throws Exception {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         CustomAuthenticationEntryPoint authEntryPoint = new CustomAuthenticationEntryPoint();
         SecurityConfig securityConfig = new SecurityConfig(jwtFilter, authEntryPoint);
 
@@ -47,7 +47,7 @@ class PreflightCorsSecurityTest {
     @Test
     @DisplayName("Simulate preflight OPTIONS with PATCH method through CorsFilter")
     void testPreflightPatchMethodThroughCorsFilter() throws Exception {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         CustomAuthenticationEntryPoint authEntryPoint = new CustomAuthenticationEntryPoint();
         SecurityConfig securityConfig = new SecurityConfig(jwtFilter, authEntryPoint);
 
@@ -72,7 +72,7 @@ class PreflightCorsSecurityTest {
     @Test
     @DisplayName("Reject untrusted origin on preflight OPTIONS with 403 Forbidden")
     void testPreflightRejectUntrustedOrigin() throws Exception {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null, null);
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(null);
         CustomAuthenticationEntryPoint authEntryPoint = new CustomAuthenticationEntryPoint();
         SecurityConfig securityConfig = new SecurityConfig(jwtFilter, authEntryPoint);
 

@@ -1,32 +1,35 @@
 package com.agrorent.backend.security;
 
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.Optional;
 
 /**
  * Component responsible for JWT token generation, parsing, and signature validation.
- * Reads JWT_SECRET strictly from environment variables without hardcoded defaults.
+ * Reads JWT_SECRET from environment variables or Spring profile properties without hardcoded defaults in code.
  */
 @Component
 public class JwtTokenProvider {
 
-    @Value("${JWT_SECRET:${jwt.secret:agrorent_jwt_secret_key_256bit_length_requirement_satisfied_32_bytes}}")
+    @Value("${JWT_SECRET:${jwt.secret:}}")
     private String jwtSecretEnv;
 
     // Token validity duration: 24 Hours in milliseconds
     private static final long EXPIRATION_MS = 86400000L;
 
     private SecretKey secretKey;
+    private JwtParser jwtParser;
 
     @PostConstruct
     public void init() {
@@ -46,6 +49,10 @@ public class JwtTokenProvider {
         }
 
         this.secretKey = Keys.hmacShaKeyFor(keyBytes);
+        // JwtParser in JJWT 0.12.x is immutable and thread-safe; build once and reuse across requests.
+        this.jwtParser = Jwts.parser()
+                .verifyWith(this.secretKey)
+                .build();
     }
 
     public long getExpirationMs() {
@@ -68,31 +75,38 @@ public class JwtTokenProvider {
     }
 
     /**
+     * Parse, verify signature and expiration, and return signed Claims in a single pass.
+     * Returns Optional.empty() for null, blank, malformed, expired, or improperly signed tokens.
+     */
+    public Optional<Claims> parseAndValidateClaims(String token) {
+        if (!StringUtils.hasText(token)) {
+            return Optional.empty();
+        }
+        try {
+            Claims claims = jwtParser
+                    .parseSignedClaims(token)
+                    .getPayload();
+            return Optional.of(claims);
+        } catch (JwtException | IllegalArgumentException e) {
+            // Invalid, malformed, or expired token
+            return Optional.empty();
+        }
+    }
+
+    /**
      * Extract subject email from validated JWT token.
      */
     public String getEmailFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(secretKey)
-                .build()
+        return jwtParser
                 .parseSignedClaims(token)
-                .getPayload();
-
-        return claims.getSubject();
+                .getPayload()
+                .getSubject();
     }
 
     /**
      * Validate JWT token signature and expiration.
      */
     public boolean validateToken(String token) {
-        try {
-            Jwts.parser()
-                .verifyWith(secretKey)
-                .build()
-                .parseSignedClaims(token);
-            return true;
-        } catch (JwtException | IllegalArgumentException e) {
-            // Invalid, malformed, or expired token
-            return false;
-        }
+        return parseAndValidateClaims(token).isPresent();
     }
 }

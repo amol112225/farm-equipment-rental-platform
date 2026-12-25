@@ -2,6 +2,7 @@ package com.agrorent.backend;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -11,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * Main Spring Boot Application Launcher for AgroRent Platform.
  */
-@SpringBootApplication
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class AgroRentApplication {
 
     public static void main(String[] args) {

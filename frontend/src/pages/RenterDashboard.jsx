@@ -397,6 +397,8 @@ const RenterDashboard = ({ onNavigateToHome, onNavigateToOwnerDashboard }) => {
                             <img
                               src={resolveImageUrl(booking.imageUrl)}
                               alt={booking.equipmentName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                             />
                             <div className="space-y-1">
@@ -522,6 +524,8 @@ const RenterDashboard = ({ onNavigateToHome, onNavigateToOwnerDashboard }) => {
                           <img
                             src={resolveImageUrl(booking.imageUrl)}
                             alt={booking.equipmentName}
+                            loading="lazy"
+                            decoding="async"
                             className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                           />
                           <div className="space-y-1">
@@ -646,6 +650,8 @@ const RenterDashboard = ({ onNavigateToHome, onNavigateToOwnerDashboard }) => {
                             <img
                               src={resolveImageUrl(booking.imageUrl)}
                               alt={booking.equipmentName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
                             />
                             <div className="space-y-1">
@@ -789,6 +795,8 @@ const RenterDashboard = ({ onNavigateToHome, onNavigateToOwnerDashboard }) => {
                             <img
                               src={resolveImageUrl(b.imageUrl)}
                               alt={b.equipmentName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
                             />
                             <div>

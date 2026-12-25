@@ -1,10 +1,14 @@
 package com.agrorent.backend.service.impl;
 
+import com.agrorent.backend.dto.EquipmentBasicInfo;
 import com.agrorent.backend.dto.EquipmentRatingSummary;
+import com.agrorent.backend.dto.FarmerBasicInfo;
 import com.agrorent.backend.dto.OwnerRatingSummary;
+import com.agrorent.backend.dto.RatingAggregate;
 import com.agrorent.backend.dto.ReviewCreateRequest;
 import com.agrorent.backend.dto.ReviewEligibilityResponse;
 import com.agrorent.backend.dto.ReviewResponse;
+import com.agrorent.backend.dto.ReviewSummaryRow;
 import com.agrorent.backend.exception.DuplicateResourceException;
 import com.agrorent.backend.exception.ResourceNotFoundException;
 import com.agrorent.backend.exception.UnauthorizedActionException;
@@ -133,13 +137,13 @@ public class ReviewServiceImpl implements ReviewService {
             throw new IllegalArgumentException("Equipment ID must not be null");
         }
 
-        if (equipmentRepository != null && !equipmentRepository.existsById(equipmentId)) {
+        List<ReviewSummaryRow> rows = reviewRepository.findProjectedByEquipmentIdOrderByCreatedAtDesc(equipmentId);
+        if (rows.isEmpty() && equipmentRepository != null && !equipmentRepository.existsById(equipmentId)) {
             throw new ResourceNotFoundException("Equipment not found with ID: " + equipmentId);
         }
 
-        List<Review> reviews = reviewRepository.findByEquipmentIdOrderByCreatedAtDesc(equipmentId);
-        return reviews.stream()
-                .map(this::mapToReviewResponse)
+        return rows.stream()
+                .map(this::mapSummaryRowToReviewResponse)
                 .collect(Collectors.toList());
     }
 
@@ -155,19 +159,16 @@ public class ReviewServiceImpl implements ReviewService {
         String ownerName = null;
 
         if (equipmentRepository != null) {
-            Equipment equipment = equipmentRepository.findByIdWithOwner(equipmentId)
-                    .or(() -> equipmentRepository.findById(equipmentId))
+            EquipmentBasicInfo equipment = equipmentRepository.findBasicInfoById(equipmentId)
                     .orElseThrow(() -> new ResourceNotFoundException("Equipment not found with ID: " + equipmentId));
-            equipmentName = equipment.getName();
-            if (equipment.getOwner() != null) {
-                ownerId = equipment.getOwner().getId();
-                ownerName = equipment.getOwner().getFullName();
-            }
+            equipmentName = equipment.name();
+            ownerId = equipment.ownerId();
+            ownerName = equipment.ownerName();
         }
 
-        long totalReviews = reviewRepository.countByEquipmentId(equipmentId);
-        Double rawAverage = totalReviews > 0 ? reviewRepository.getAverageRatingByEquipmentId(equipmentId) : 0.0;
-        double roundedAverage = rawAverage != null ? Math.round(rawAverage * 10.0) / 10.0 : 0.0;
+        RatingAggregate aggregate = reviewRepository.findRatingSummaryByEquipmentId(equipmentId);
+        long totalReviews = aggregate != null ? aggregate.safeCount() : 0L;
+        double roundedAverage = aggregate != null ? aggregate.roundedAverage() : 0.0;
 
         return new EquipmentRatingSummary(equipmentId, equipmentName, roundedAverage, totalReviews, ownerId, ownerName);
     }
@@ -179,13 +180,13 @@ public class ReviewServiceImpl implements ReviewService {
             throw new IllegalArgumentException("Owner ID must not be null");
         }
 
-        if (!farmerRepository.existsById(ownerId)) {
+        List<ReviewSummaryRow> rows = reviewRepository.findProjectedByOwnerIdOrderByCreatedAtDesc(ownerId);
+        if (rows.isEmpty() && !farmerRepository.existsById(ownerId)) {
             throw new ResourceNotFoundException("Equipment owner not found with ID: " + ownerId);
         }
 
-        List<Review> reviews = reviewRepository.findByOwnerIdOrderByCreatedAtDesc(ownerId);
-        return reviews.stream()
-                .map(this::mapToReviewResponse)
+        return rows.stream()
+                .map(this::mapSummaryRowToReviewResponse)
                 .collect(Collectors.toList());
     }
 
@@ -196,21 +197,16 @@ public class ReviewServiceImpl implements ReviewService {
             throw new IllegalArgumentException("Owner ID must not be null");
         }
 
-        Farmer owner = farmerRepository.findById(ownerId)
+        FarmerBasicInfo owner = farmerRepository.findBasicById(ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Equipment owner not found with ID: " + ownerId));
 
-        long totalReviews = reviewRepository.countByOwnerId(ownerId);
+        RatingAggregate aggregate = reviewRepository.findRatingSummaryByOwnerId(ownerId);
+        long totalReviews = aggregate != null ? aggregate.safeCount() : 0L;
         if (totalReviews == 0) {
-            return OwnerRatingSummary.empty(ownerId, owner.getFullName());
+            return OwnerRatingSummary.empty(ownerId, owner.fullName());
         }
 
-        Double avg = reviewRepository.getAverageRatingByOwnerId(ownerId);
-        double roundedAverage = 0.0;
-        if (avg != null) {
-            roundedAverage = Math.round(avg * 10.0) / 10.0;
-        }
-
-        return new OwnerRatingSummary(ownerId, owner.getFullName(), roundedAverage, totalReviews);
+        return new OwnerRatingSummary(ownerId, owner.fullName(), aggregate.roundedAverage(), totalReviews);
     }
 
     @Override
@@ -261,6 +257,35 @@ public class ReviewServiceImpl implements ReviewService {
         Farmer reviewer = farmerRepository.findByEmail(normalizedEmail)
                 .orElseThrow(() -> new ResourceNotFoundException("Authenticated farmer account not found"));
         return reviewRepository.findReviewedBookingIdsByReviewerId(reviewer.getId());
+    }
+
+    private ReviewResponse mapSummaryRowToReviewResponse(ReviewSummaryRow row) {
+        String reviewerName = row.reviewerName() != null ? row.reviewerName() : "Anonymous Farmer";
+        String reviewerLocation = null;
+        if (row.reviewerDistrict() != null && row.reviewerState() != null) {
+            reviewerLocation = row.reviewerDistrict() + ", " + row.reviewerState();
+        } else if (row.reviewerDistrict() != null) {
+            reviewerLocation = row.reviewerDistrict();
+        } else if (row.reviewerState() != null) {
+            reviewerLocation = row.reviewerState();
+        }
+
+        String ownerName = row.ownerName() != null ? row.ownerName() : "Equipment Owner";
+
+        return new ReviewResponse(
+                row.id(),
+                row.bookingId(),
+                row.equipmentId(),
+                row.equipmentName(),
+                row.reviewerId(),
+                reviewerName,
+                reviewerLocation,
+                row.ownerId(),
+                ownerName,
+                row.rating(),
+                row.feedback(),
+                row.createdAt()
+        );
     }
 
     /**
